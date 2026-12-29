@@ -11,7 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
+import { reportAppError } from "../lib/error-reporting";
 import { AuthProvider } from "@/contexts/auth-context";
 import { CurrencyProvider } from "@/contexts/currency-context";
 import { StorefrontProvider } from "@/contexts/storefront-context";
@@ -46,7 +46,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    reportAppError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
 
   return (
@@ -121,11 +121,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
           name: SITE.name,
           alternateName: SITE.brand,
           description: SITE.description,
-          url: "https://tjc-thulani-joseph.lovable.app/",
-          image: "https://tjc-thulani-joseph.lovable.app/brand-logo.png",
+          url: "https://my-page.tjc-thulani-joseph-os.workers.dev/",
+          image: "https://my-page.tjc-thulani-joseph-os.workers.dev/brand-logo.png",
           logo: {
             "@type": "ImageObject",
-            url: "https://tjc-thulani-joseph.lovable.app/brand-logo.png",
+            url: "https://my-page.tjc-thulani-joseph-os.workers.dev/brand-logo.png",
             width: 512,
             height: 512,
           },
