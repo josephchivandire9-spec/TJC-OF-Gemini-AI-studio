@@ -16,8 +16,10 @@ import {
   Search,
   Settings,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   User,
+  Wallet,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -82,6 +84,26 @@ export const DASHBOARD_MODULES: DashboardModule[] = [
     group: "Content",
     minRole: "editor",
     resource: "songs",
+  },
+
+  {
+    slug: "beats",
+    label: "TJC Beat Manager",
+    description: "Instrumentals, dual 30s previews and 3-tier license pricing.",
+    icon: SlidersHorizontal,
+    group: "Content",
+    minRole: "editor",
+    resource: "songs",
+  },
+
+  {
+    slug: "storefront",
+    label: "Storefront & Pricing",
+    description: "Membership tiers, song download price and currency rates.",
+    icon: Wallet,
+    group: "Content",
+    minRole: "admin",
+    resource: "site_configuration",
   },
 
   {

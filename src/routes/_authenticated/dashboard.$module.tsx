@@ -9,6 +9,8 @@ import { NewsletterManager } from "@/components/dashboard/newsletter-manager";
 import { ActivityLogsManager } from "@/components/dashboard/activity-logs-manager";
 import { SiteSettingsManager } from "@/components/dashboard/site-settings-manager";
 import { ContentManager } from "@/components/dashboard/content-manager";
+import { BeatsManager } from "@/components/dashboard/beats-manager";
+import { StorefrontManager } from "@/components/dashboard/storefront-manager";
 import { AICenter } from "@/components/dashboard/ai-center";
 import { AIManagement } from "@/components/dashboard/ai-management";
 import { getContentSchema } from "@/config/content-schemas";
@@ -103,6 +105,14 @@ function ModulePage() {
 
   if (module.resource === "activity_logs") {
     return <ActivityLogsManager />;
+  }
+
+  if (module.slug === "beats") {
+    return <BeatsManager />;
+  }
+
+  if (module.slug === "storefront") {
+    return <StorefrontManager />;
   }
 
   if (module.slug === "settings") {

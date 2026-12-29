@@ -1,41 +1,52 @@
 import { Link } from "@tanstack/react-router";
-
-import { Logo } from "@/components/brand/logo";
 import { usePublicSiteSettings } from "@/components/public/site-settings";
-import {
-  PRIMARY_NAV,
-  SECONDARY_NAV,
-  SITE,
-} from "@/constants/site";
+import { useStorefront } from "@/contexts/storefront-context";
+import { MORE_NAV, PRIMARY_NAV, SECONDARY_NAV, SITE } from "@/constants/site";
 
 export function SiteFooter() {
   const { settings } = usePublicSiteSettings();
+  const { setLibraryOpen } = useStorefront();
 
   const copyright =
     settings.copyright ||
     `© ${new Date().getFullYear()} ${settings.siteName || SITE.name}`;
 
   return (
-    <footer className="border-t border-border bg-surface/40">
-      <div className="container-tjc flex flex-col gap-10 py-14 md:flex-row md:items-start md:justify-between">
-        <div className="max-w-sm">
-          <Logo size={44} />
-
-          <p className="mt-5 text-sm leading-relaxed text-muted-foreground">
-            {settings.tagline}
+    <footer className="border-t border-border bg-card/60">
+      <div className="container-tjc flex flex-col gap-10 py-14 lg:flex-row lg:items-start lg:justify-between">
+        <div className="max-w-sm space-y-2.5">
+          <Link to="/" className="block font-display text-2xl font-extrabold tracking-[0.06em] text-foreground hover:text-gold">
+            TJC OS
+          </Link>
+          <p className="text-xs font-medium uppercase tracking-[0.2em] text-gold/85">
+            TJC Thulani Joseph
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-10 sm:grid-cols-3">
-          <nav
-            aria-label="Footer"
-            className="flex flex-col gap-2.5"
-          >
-            <h2 className="mb-1 text-xs uppercase tracking-[0.24em] text-gold">
-              Explore
-            </h2>
+          <nav aria-label="Listen & Shop" className="flex flex-col gap-2.5">
+            <h2 className="mb-1 text-xs font-semibold text-gold">Listen & Shop</h2>
+            {PRIMARY_NAV.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {item.label}
+              </Link>
+            ))}
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(true)}
+              className="text-left text-sm text-muted-foreground transition-colors hover:text-gold"
+            >
+              My Library
+            </button>
+          </nav>
 
-            {PRIMARY_NAV.slice(1).map((item) => (
+          <nav aria-label="World" className="flex flex-col gap-2.5">
+            <h2 className="mb-1 text-xs font-semibold text-gold">World</h2>
+            {MORE_NAV.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
@@ -46,14 +57,8 @@ export function SiteFooter() {
             ))}
           </nav>
 
-          <nav
-            aria-label="Legal"
-            className="flex flex-col gap-2.5"
-          >
-            <h2 className="mb-1 text-xs uppercase tracking-[0.24em] text-gold">
-              More
-            </h2>
-
+          <nav aria-label="More" className="flex flex-col gap-2.5">
+            <h2 className="mb-1 text-xs font-semibold text-gold">More</h2>
             {SECONDARY_NAV.map((item) => (
               <Link
                 key={item.to}
@@ -63,9 +68,8 @@ export function SiteFooter() {
                 {item.label}
               </Link>
             ))}
-
             <Link
-              to="/auth"
+              to="/tjc-os"
               className="text-sm text-muted-foreground transition-colors hover:text-foreground"
             >
               TJC OS
@@ -75,14 +79,9 @@ export function SiteFooter() {
       </div>
 
       <div className="border-t border-border">
-        <div className="container-tjc flex flex-col gap-2 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p className="numeric">
-            {copyright}
-          </p>
-
-          <p className="uppercase tracking-[0.22em]">
-            Powered by {SITE.system}
-          </p>
+        <div className="container-tjc flex flex-col gap-2 py-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <p className="numeric">{copyright}</p>
+          <p>{SITE.fullName}</p>
         </div>
       </div>
     </footer>
