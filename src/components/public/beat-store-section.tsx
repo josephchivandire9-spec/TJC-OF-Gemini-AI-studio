@@ -110,7 +110,7 @@ export function BeatStoreSection({ previewMode = false }: BeatStoreSectionProps)
             </h2>
             <InfoHint
               title="How Beat Previews & Licensing Work"
-              body="Filter beats by genre, mood, or tempo. Listen to two 30-second previews (Preview 1 & Preview 2) before choosing Basic, Premium, or Exclusive licensing. You can switch currency when selecting a license or checking out."
+              body="Filter beats by genre, mood, or tempo. Listen to dual 30-second previews before choosing Basic, Premium, Unlimited, or Exclusive licensing under the TJC OS 16-section Agreement. Every issued licence receives a permanent QR-verified ID."
             />
           </div>
           {previewMode && (
@@ -309,19 +309,33 @@ export function BeatStoreSection({ previewMode = false }: BeatStoreSectionProps)
                     </div>
 
                     <div className="flex flex-1 flex-col p-5">
-                      <p className="numeric text-xs text-muted-foreground tabular-nums">
-                        {beat.genre} · {beat.bpm} BPM · {beat.musicalKey}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="numeric text-xs text-muted-foreground tabular-nums">
+                          {beat.genre} · {beat.bpm} BPM · {beat.musicalKey}
+                        </p>
+                        <span className="numeric font-mono text-[0.62rem] text-muted-foreground/80">
+                          {beat.beatCode}
+                        </span>
+                      </div>
                       <h3 className="mt-1 font-display text-xl font-bold text-foreground">
                         {beat.title}
                       </h3>
 
-                      <div className="mt-auto flex items-center justify-between gap-3 border-t border-border pt-4 mt-5">
+                      <div className="mt-auto mt-5 flex items-center justify-between gap-3 border-t border-border pt-4">
                         <p className="numeric font-mono text-base font-bold text-gold tabular-nums">
-                          {pendingOrder ? "Pending" : formatPrice(lowestPriceUsd)}
+                          {beat.soldExclusively
+                            ? "Sold Exclusively"
+                            : pendingOrder
+                              ? "Pending"
+                              : formatPrice(lowestPriceUsd)}
                         </p>
 
-                        {pendingOrder ? (
+                        {beat.soldExclusively ? (
+                          <Button size="sm" variant="outline" disabled className="gap-1.5 opacity-70">
+                            <Lock className="size-3.5" aria-hidden />
+                            Unavailable
+                          </Button>
+                        ) : pendingOrder ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -355,11 +369,11 @@ export function BeatStoreSection({ previewMode = false }: BeatStoreSectionProps)
             <div className="flex items-center gap-2.5">
               <h3 className="font-display text-xl font-bold">License tiers</h3>
               <InfoHint
-                title="License Comparison"
-                body="Exact prices are set per beat. Basic covers non-profit releases, Premium adds commercial rights and WAV files, and Exclusive transfers full rights with stems."
+                title="TJC OS 4-Tier Licensing"
+                body="Non-exclusive Basic (MP3), Premium (MP3 + WAV), and Unlimited (MP3 + WAV + Stems when available) all allow commercial monetisation and distribution across Spotify, Apple Music, YouTube Music, Deezer & Amazon Music. Exclusive stops new sales while protecting earlier buyers."
               />
             </div>
-            <div className="mt-5 grid gap-5 md:grid-cols-3">
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {DEFAULT_LICENSE_TIERS.map((tier) => (
                 <div
                   key={tier.id}
@@ -367,12 +381,15 @@ export function BeatStoreSection({ previewMode = false }: BeatStoreSectionProps)
                     tier.recommended ? "border-gold/50 bg-accent/25" : "border-border bg-card"
                   }`}
                 >
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex items-baseline justify-between gap-2">
                     <h4 className="font-display text-base font-bold">{tier.name}</h4>
                     <span className="numeric font-mono text-xs font-semibold text-gold tabular-nums">
                       {formatPrice(tier.priceUsd)}
                     </span>
                   </div>
+                  <p className="mt-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-gold/85">
+                    {tier.category === "exclusive" ? "Exclusive" : "Non-Exclusive"} · {tier.durationLabel}
+                  </p>
                   <p className="mt-1.5 text-xs text-muted-foreground">{tier.formats}</p>
                   <ul className="mt-3 space-y-1.5">
                     {tier.rights.map((r) => (

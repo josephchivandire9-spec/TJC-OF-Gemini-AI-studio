@@ -4,7 +4,8 @@ import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, SlidersHorizontal }
 import { Button } from "@/components/ui/button";
 import { SafeImage } from "@/components/public/home/safe-image";
 import { usePlayer, type Track } from "@/components/public/player/player";
-import { useLatestActivity, usePublishedBeats, usePublishedSongs } from "@/hooks/use-storefront-data";
+import { useLatestActivity, usePublishedBeats, usePublishedHotBanner, usePublishedSongs } from "@/hooks/use-storefront-data";
+import type { HotBannerTarget } from "@/types/storefront";
 import heroStudioImg from "@/assets/images/hero_tjc_studio_1798522284138.jpg";
 
 interface BannerSlide {
@@ -13,7 +14,7 @@ interface BannerSlide {
   title: string;
   subtitle: string;
   image: string | null;
-  to: "/music" | "/beats" | "/videos" | "/blog";
+  to: HotBannerTarget;
   ctaLabel: string;
   track?: Track;
 }
@@ -23,9 +24,26 @@ export function HotBanner({ fallbackImage }: { fallbackImage?: string | null }) 
   const { songs } = usePublishedSongs(12);
   const { beats } = usePublishedBeats(12);
   const { items: activity } = useLatestActivity(6);
+  const { config: bannerConfig } = usePublishedHotBanner();
 
   const slides = useMemo<BannerSlide[]>(() => {
-    const out: BannerSlide[] = [];
+    const curatedSlides: BannerSlide[] = bannerConfig.slides
+      .filter((slide) => slide.enabled)
+      .map((slide) => ({
+        id: `curated:${slide.id}`,
+        tag: slide.tag,
+        title: slide.title,
+        subtitle: slide.subtitle,
+        image: slide.resolvedImage,
+        to: slide.to,
+        ctaLabel: slide.ctaLabel,
+      }));
+
+    if (bannerConfig.mode === "curated") {
+      return curatedSlides;
+    }
+
+    const out: BannerSlide[] = bannerConfig.mode === "mixed" ? [...curatedSlides] : [];
 
     for (const song of songs.filter((s) => s.isHot).slice(0, 3)) {
       const track: Track | undefined = song.audioUrl
@@ -101,7 +119,7 @@ export function HotBanner({ fallbackImage }: { fallbackImage?: string | null }) 
     }
 
     return out;
-  }, [songs, beats, activity]);
+  }, [songs, beats, activity, bannerConfig]);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -111,11 +129,12 @@ export function HotBanner({ fallbackImage }: { fallbackImage?: string | null }) 
 
   useEffect(() => {
     if (slides.length <= 1 || paused) return;
+    const ms = Math.max(3000, Math.round(bannerConfig.intervalSec * 1000));
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % slides.length);
-    }, 5500);
+    }, ms);
     return () => window.clearInterval(timer);
-  }, [slides.length, paused]);
+  }, [slides.length, paused, bannerConfig.intervalSec]);
 
   const backdrop = activeSlide?.image ?? fallbackImage ?? heroStudioImg;
   const isPlayingSlide =

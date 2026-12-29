@@ -8,11 +8,16 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import type {
-  BeatLicenseTier,
-  LicenseTierId,
-  MembershipTier,
-  StorefrontBeat,
+import { CURRENT_AGREEMENT_VERSION, PRODUCER_IDENTITY } from "@/config/licence-agreement";
+import { services } from "@/services";
+import {
+  buildMembershipContactInput,
+  buildOrderContactInput,
+  type BeatLicenseTier,
+  type LicenseCategory,
+  type LicenseTierId,
+  type MembershipTier,
+  type StorefrontBeat,
 } from "@/types/storefront";
 
 export type CartItem =
@@ -29,6 +34,7 @@ export type CartItem =
       kind: "beat";
       id: string;
       beatId: string;
+      beatCode: string;
       title: string;
       producer: string;
       genre: string;
@@ -39,18 +45,23 @@ export type CartItem =
       priceUsd: number;
       licenseTier: LicenseTierId;
       licenseName: string;
+      category: LicenseCategory;
+      durationMonths: number | null;
+      durationLabel: string;
       formats: string;
       distributionLimit: string;
       rights: string[];
       includesLyrics: boolean;
       includesStems: boolean;
       lyricsSheet: string;
+      agreementVersion: string;
     };
 
 export interface PendingLicensePreview {
   licenseId: string;
   orderId: string;
   beatId: string;
+  beatCode: string;
   beatTitle: string;
   producer: string;
   cover: string | null;
@@ -59,6 +70,8 @@ export interface PendingLicensePreview {
   genre: string;
   tier: LicenseTierId;
   tierName: string;
+  category: LicenseCategory;
+  durationLabel: string;
   formats: string;
   distributionLimit: string;
   rights: string[];
@@ -72,6 +85,7 @@ export interface PendingLicensePreview {
   requestedAt: string;
   paymentStatus: "pending";
   lyricsSheet: string;
+  agreementVersion: string;
 }
 
 export interface PendingOrder {
@@ -270,22 +284,27 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
             kind: "beat",
             id: `beat:${beat.id}:${tier.id}`,
             beatId: beat.id,
+            beatCode: beat.beatCode,
             title: beat.title,
-            producer: beat.producer,
+            producer: beat.producer || PRODUCER_IDENTITY,
             genre: beat.genre,
             bpm: beat.bpm,
             musicalKey: beat.musicalKey,
-            subtitle: `${tier.name} License · ${beat.bpm} BPM · ${beat.musicalKey}`,
+            subtitle: `${tier.name} (${tier.durationLabel}) · ${beat.bpm} BPM · ${beat.musicalKey}`,
             cover: beat.cover,
             priceUsd: tier.priceUsd,
             licenseTier: tier.id,
             licenseName: tier.name,
+            category: tier.category,
+            durationMonths: tier.durationMonths,
+            durationLabel: tier.durationLabel,
             formats: tier.formats,
             distributionLimit: tier.distributionLimit,
             rights: tier.rights,
             includesLyrics: tier.includesLyrics,
             includesStems: tier.includesStems,
             lyricsSheet: beat.lyricsSheet,
+            agreementVersion: CURRENT_AGREEMENT_VERSION,
           },
         ],
       };
@@ -338,6 +357,7 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
             licenseId: makeSerial("TJC-DRAFT"),
             orderId,
             beatId: item.beatId,
+            beatCode: item.beatCode,
             beatTitle: item.title,
             producer: item.producer,
             cover: item.cover,
@@ -346,6 +366,8 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
             genre: item.genre,
             tier: item.licenseTier,
             tierName: item.licenseName,
+            category: item.category,
+            durationLabel: item.durationLabel,
             formats: item.formats,
             distributionLimit: item.distributionLimit,
             rights: item.rights,
@@ -359,6 +381,7 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
             requestedAt: nowIso,
             paymentStatus: "pending",
             lyricsSheet: item.lyricsSheet,
+            agreementVersion: item.agreementVersion,
           });
         }
       }
@@ -369,6 +392,33 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
         pendingOrders: [order, ...prev.pendingOrders],
         licensePreviews: [...newPreviews, ...prev.licensePreviews],
       }));
+
+      void services()
+        .repository("contacts")
+        .create(
+          buildOrderContactInput({
+            kind: "order",
+            referenceId: order.orderId,
+            buyerName: order.buyerName,
+            buyerEmail: order.buyerEmail,
+            paymentMethod: order.paymentMethod,
+            currencyCode: order.currencyCode,
+            totalUsd: order.totalUsd,
+            displayTotal: order.displayTotal,
+            paymentStatus: "pending",
+            createdAt: order.createdAt,
+            items: order.items.map((item) => ({
+              kind: item.kind,
+              title: item.title,
+              subtitle: item.subtitle,
+              ...(item.kind === "beat" ? { licenseName: item.licenseName } : {}),
+              priceUsd: item.priceUsd,
+            })),
+          }) as never,
+        )
+        .catch(() => {
+          // Keeps local pending order even when backend is not configured yet.
+        });
 
       toast.info("Order saved as Payment Pending", {
         description: `Reference ${orderId} is awaiting live payment gateway confirmation.`,
@@ -418,6 +468,29 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
         membershipRequests: [request, ...prev.membershipRequests],
       }));
       setMembershipModal(null);
+      void services()
+        .repository("contacts")
+        .create(
+          buildMembershipContactInput({
+            kind: "membership",
+            referenceId: request.requestId,
+            buyerName: request.memberName,
+            buyerEmail: request.memberEmail,
+            tierId: request.tierId,
+            tierName: request.tierName,
+            billing: request.billing,
+            paymentMethod: request.paymentMethod,
+            currencyCode: request.currencyCode,
+            priceUsd: request.priceUsd,
+            displayTotal: request.displayTotal,
+            paymentStatus: "pending",
+            createdAt: request.requestedAt,
+          }) as never,
+        )
+        .catch(() => {
+          // Keeps local pending request even when backend is not configured yet.
+        });
+
       toast.info("Membership request saved as Payment Pending", {
         description: `${request.requestId} (${input.tier.name}) is awaiting live billing confirmation.`,
       });

@@ -2,16 +2,12 @@ import { useState } from "react";
 import {
   Check,
   Clock,
-  Copy,
   CreditCard,
-  Download,
   FileText,
   Library,
   Lock,
-  Printer,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -21,12 +17,18 @@ import {
 } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SafeImage } from "@/components/public/home/safe-image";
 import { CurrencySwitcher } from "@/components/public/currency-switcher";
+import { LicenceAgreementDialog } from "@/components/public/licence-agreement-dialog";
+import { LicenceCertificate } from "@/components/public/licence-certificate";
+import { usePublicVerificationIndex } from "@/hooks/use-storefront-data";
+import { CURRENT_AGREEMENT_VERSION } from "@/config/licence-agreement";
 import { useCurrency } from "@/contexts/currency-context";
 import { useStorefront, type PendingLicensePreview } from "@/contexts/storefront-context";
+import type { LicenseTierId } from "@/types/storefront";
 
 const PAYMENT_METHODS = [
   { id: "card", label: "Card (Visa / Mastercard)" },
@@ -35,23 +37,16 @@ const PAYMENT_METHODS = [
   { id: "mobile-money", label: "Mobile Money (EcoCash / M-Pesa)" },
 ] as const;
 
-function downloadTextReceipt(filename: string, content: string) {
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 /* ============================================================
-   1. BEAT LICENSE PICKER MODAL (Basic / Premium / Exclusive)
+   1. BEAT LICENSE PICKER MODAL (4 Tiers: Basic / Premium / Unlimited / Exclusive)
    ============================================================ */
 function BeatLicenseModal() {
   const { licenseModalBeat, openBeatLicenseModal, addBeatToCart, hasPendingBeatOrder } = useStorefront();
   const { formatPrice, formatUsd, currencyCode } = useCurrency();
-  const [selectedId, setSelectedId] = useState<"basic" | "premium" | "exclusive">("premium");
+  const { entries: publicLicences } = usePublicVerificationIndex();
+  const [selectedId, setSelectedId] = useState<LicenseTierId>("premium");
+  const [acceptedAgreement, setAcceptedAgreement] = useState(false);
+  const [agreementOpen, setAgreementOpen] = useState(false);
 
   if (!licenseModalBeat) return null;
 
@@ -59,9 +54,25 @@ function BeatLicenseModal() {
     licenseModalBeat.licenses.find((l) => l.id === selectedId) ?? licenseModalBeat.licenses[0]!;
   const pendingOrder = hasPendingBeatOrder(licenseModalBeat.id);
 
+  const priorNonExclusiveCount = publicLicences.filter(
+    (entry) =>
+      entry.beatId === licenseModalBeat.beatCode &&
+      entry.category === "non_exclusive" &&
+      entry.status !== "refunded" &&
+      entry.status !== "revoked",
+  ).length;
+
   return (
-    <Dialog open={Boolean(licenseModalBeat)} onOpenChange={(open) => !open && openBeatLicenseModal(null)}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto border-border bg-card p-0">
+    <Dialog
+      open={Boolean(licenseModalBeat)}
+      onOpenChange={(open) => {
+        if (!open) {
+          setAcceptedAgreement(false);
+          openBeatLicenseModal(null);
+        }
+      }}
+    >
+      <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto border-border bg-card p-0">
         <div className="border-b border-border p-6">
           <DialogHeader>
             <div className="flex items-start gap-4">
@@ -77,11 +88,12 @@ function BeatLicenseModal() {
                 </div>
               )}
               <div className="min-w-0 text-left">
-                <DialogTitle className="font-display text-2xl font-bold">
+                <p className="numeric font-mono text-xs text-gold/90">{licenseModalBeat.beatCode}</p>
+                <DialogTitle className="mt-0.5 font-display text-2xl font-bold">
                   {licenseModalBeat.title}
                 </DialogTitle>
                 <DialogDescription className="mt-1 text-sm text-muted-foreground">
-                  {licenseModalBeat.genre} · {licenseModalBeat.mood} · {licenseModalBeat.bpm} BPM · Key {licenseModalBeat.musicalKey}
+                  Prod. by {licenseModalBeat.producer} · {licenseModalBeat.genre} · {licenseModalBeat.mood} · {licenseModalBeat.bpm} BPM · Key {licenseModalBeat.musicalKey}
                 </DialogDescription>
               </div>
             </div>
@@ -97,10 +109,10 @@ function BeatLicenseModal() {
 
           <div>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-foreground">Choose your license tier</p>
+              <p className="text-sm font-semibold text-foreground">Choose your licence package</p>
               <CurrencySwitcher compact />
             </div>
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {licenseModalBeat.licenses.map((tier) => {
                 const active = tier.id === selectedTier.id;
                 return (
@@ -119,9 +131,14 @@ function BeatLicenseModal() {
                         {tier.name}
                       </span>
                       {tier.recommended && (
-                        <span className="text-[0.68rem] font-semibold text-gold">Popular</span>
+                        <span className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-gold">
+                          Popular
+                        </span>
                       )}
                     </div>
+                    <p className="mt-0.5 text-[0.65rem] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                      {tier.category === "exclusive" ? "Exclusive" : "Non-Exclusive"} · {tier.durationLabel}
+                    </p>
                     <p className="numeric mt-2 font-mono text-xl font-bold text-gold tabular-nums">
                       {formatPrice(tier.priceUsd)}
                     </p>
@@ -138,14 +155,23 @@ function BeatLicenseModal() {
             </div>
           </div>
 
+          {selectedTier.category === "exclusive" && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-200">
+              <strong>Exclusive Licence Disclosure (Prior-Buyer Protection):</strong>{" "}
+              {priorNonExclusiveCount > 0
+                ? `${priorNonExclusiveCount} existing non-exclusive licence${priorNonExclusiveCount === 1 ? " is" : "s are"} currently active on TJC OS for this beat. Those earlier buyers retain their previously granted rights. Once this Exclusive licence is issued, all new non-exclusive sales stop immediately.`
+                : "No active prior non-exclusive licences are currently recorded for this beat. Once this Exclusive licence is issued, the beat is removed from new sales."}
+            </div>
+          )}
+
           <div className="rounded-lg border border-border bg-background/60 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-lg font-semibold">
-                  {selectedTier.name} License terms
+                  {selectedTier.name} Licence terms · {selectedTier.durationLabel}
                 </h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Files and final signed license unlock once live payment gateway confirmation succeeds.
+                  Includes a permanent QR-verified certificate once payment clears and TJC OS issues your licence.
                 </p>
               </div>
               <p className="numeric font-mono text-2xl font-bold text-gold tabular-nums">
@@ -163,19 +189,59 @@ function BeatLicenseModal() {
             </ul>
           </div>
 
+          {/* 16-Section Agreement Review & Acceptance */}
+          <div className="space-y-3 rounded-lg border border-border bg-card/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                Agreement Version: <span className="numeric font-mono text-gold">{CURRENT_AGREEMENT_VERSION}</span>
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAgreementOpen(true)}
+              >
+                <FileText className="size-3.5" aria-hidden />
+                Review 16-Section Agreement
+              </Button>
+            </div>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-foreground/90">
+              <Checkbox
+                checked={acceptedAgreement}
+                onCheckedChange={(c) => setAcceptedAgreement(c === true)}
+                className="mt-0.5"
+              />
+              <span>
+                I have reviewed and agree to the <strong>TJC OS Music Licensing Agreement ({CURRENT_AGREEMENT_VERSION})</strong>, including producer credit (<em>Produced by TJC Thulani Joseph · Licensed through TJC OS</em>) and validity duration terms.
+              </span>
+            </label>
+          </div>
+
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={() => openBeatLicenseModal(null)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAcceptedAgreement(false);
+                openBeatLicenseModal(null);
+              }}
+            >
               Cancel
             </Button>
             <Button
-              className="btn-gold font-semibold text-gold-foreground"
-              onClick={() => addBeatToCart(licenseModalBeat, selectedTier)}
+              disabled={!acceptedAgreement}
+              className="btn-gold font-semibold text-gold-foreground disabled:opacity-50"
+              onClick={() => {
+                addBeatToCart(licenseModalBeat, selectedTier);
+                setAcceptedAgreement(false);
+              }}
             >
-              Add {selectedTier.name} License — {formatPrice(selectedTier.priceUsd)}
+              Add {selectedTier.name} Licence — {formatPrice(selectedTier.priceUsd)}
             </Button>
           </div>
         </div>
       </DialogContent>
+
+      <LicenceAgreementDialog open={agreementOpen} onOpenChange={setAgreementOpen} />
     </Dialog>
   );
 }
@@ -466,7 +532,7 @@ function CartDrawer() {
 }
 
 /* ============================================================
-   3. DRAFT LICENSE TERMS PREVIEW (Clearly Marked Payment Pending)
+   3. DRAFT LICENCE CERTIFICATE PREVIEW (Archival QR Format — Clearly Marked Pending)
    ============================================================ */
 function LicensePreviewModal() {
   const { activeLicensePreview, openLicensePreview } = useStorefront();
@@ -476,111 +542,33 @@ function LicensePreviewModal() {
 
   const cert = activeLicensePreview;
 
-  function copyId() {
-    void navigator.clipboard?.writeText(cert.licenseId);
-    toast.success("Draft reference copied");
-  }
-
-  function downloadDraftTxt() {
-    const text = [
-      "TJC | THULANI JOSEPH — DRAFT BEAT LICENSE TERMS (PAYMENT PENDING)",
-      "=================================================================",
-      "STATUS: PAYMENT PENDING — NOT VALID UNTIL PAYMENT IS CONFIRMED",
-      `Draft Ref: ${cert.licenseId}`,
-      `Order Ref: ${cert.orderId}`,
-      `Requested Date: ${new Date(cert.requestedAt).toLocaleDateString()}`,
-      `License Tier: ${cert.tierName}`,
-      `Beat Title: ${cert.beatTitle}`,
-      `Producer: ${cert.producer}`,
-      `Genre / BPM / Key: ${cert.genre} · ${cert.bpm} BPM · ${cert.musicalKey}`,
-      `Applicant Name: ${cert.buyerName}`,
-      `Applicant Email: ${cert.buyerEmail}`,
-      `Formats Listed: ${cert.formats}`,
-      `Distribution Limit: ${cert.distributionLimit}`,
-      `Price Quote (USD anchor): $${cert.priceUsd.toFixed(2)}`,
-      "",
-      "TERMS INCLUDED UPON PAYMENT CONFIRMATION:",
-      ...cert.rights.map((r) => `- ${r}`),
-    ].join("\n");
-    downloadTextReceipt(`${cert.licenseId}-draft-terms.txt`, text);
-    toast.success("Draft license terms downloaded");
-  }
-
   return (
     <Dialog open={Boolean(activeLicensePreview)} onOpenChange={(open) => !open && openLicensePreview(null)}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto border-amber-500/40 bg-card p-6 sm:p-8">
-        <DialogHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-left">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.16em] text-amber-400">
-              <Clock className="size-3.5" aria-hidden />
-              Payment Pending · Draft License Preview
-            </span>
-            <button
-              type="button"
-              onClick={copyId}
-              className="numeric inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground hover:text-gold"
-            >
-              {cert.licenseId}
-              <Copy className="size-3.5" aria-hidden />
-            </button>
-          </div>
-          <DialogTitle className="mt-2 font-display text-2xl font-bold">
-            {cert.beatTitle} — {cert.tierName} Terms
-          </DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            Prepared for {cert.buyerName} ({cert.buyerEmail}). Becomes active only after payment clears.
-          </DialogDescription>
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto border-amber-500/40 bg-card p-5 sm:p-7">
+        <DialogHeader className="sr-only">
+          <DialogTitle>{cert.beatTitle} — Draft Licence Certificate</DialogTitle>
+          <DialogDescription>Payment Pending draft preview certificate.</DialogDescription>
         </DialogHeader>
-
-        <div className="mt-4 grid gap-4 rounded-lg border border-border bg-background/60 p-5 sm:grid-cols-2">
-          <div>
-            <p className="text-xs text-muted-foreground">Beat details</p>
-            <p className="mt-1 text-sm font-medium text-foreground">
-              {cert.genre} · {cert.bpm} BPM · Key {cert.musicalKey}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Formats upon clearance</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{cert.formats}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Distribution limit</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{cert.distributionLimit}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Quoted license fee</p>
-            <p className="numeric mt-1 font-mono text-sm font-semibold text-gold tabular-nums">
-              {formatPrice(cert.priceUsd)}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4">
-          <h3 className="text-sm font-semibold text-foreground">Rights Granted After Payment</h3>
-          <ul className="mt-2 space-y-1.5">
-            {cert.rights.map((r) => (
-              <li key={r} className="flex items-start gap-2 text-sm text-muted-foreground">
-                <Check className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
-                <span>{r}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-          Files, stems, and reference lyrics stay locked until your payment gateway confirms this order.
-        </div>
-
-        <div className="mt-6 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" onClick={() => window.print()}>
-            <Printer className="size-4" aria-hidden />
-            Print Draft
-          </Button>
-          <Button className="btn-gold font-semibold text-gold-foreground" onClick={downloadDraftTxt}>
-            <Download className="size-4" aria-hidden />
-            Save Draft Terms
-          </Button>
-        </div>
+        <LicenceCertificate
+          data={{
+            mode: "draft",
+            licenceId: cert.licenseId,
+            beatId: cert.beatCode,
+            beatTitle: cert.beatTitle,
+            producer: cert.producer,
+            buyerName: cert.buyerName,
+            buyerEmail: cert.buyerEmail,
+            tierName: cert.tierName,
+            category: cert.category,
+            formats: cert.formats,
+            distributionLimit: cert.distributionLimit,
+            durationLabel: cert.durationLabel,
+            issuedAt: cert.requestedAt,
+            expiresAt: null,
+            priceDisplay: formatPrice(cert.priceUsd),
+            agreementVersion: cert.agreementVersion,
+          }}
+        />
       </DialogContent>
     </Dialog>
   );

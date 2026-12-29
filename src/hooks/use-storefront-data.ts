@@ -5,11 +5,18 @@ import { services } from "@/services";
 import { resolveMedia } from "@/lib/media";
 import type { ContentRecord } from "@/types";
 import {
+  BEAT_LICENSE_TEMPLATES_SLUG,
+  DEFAULT_HOT_BANNER_CONFIG,
+  HOT_BANNER_SLUG,
+  LICENCE_VERIFY_INDEX_SLUG,
   MEMBERSHIP_TIERS_SLUG,
   STOREFRONT_PRICING_SLUG,
   isBeatRecord,
+  readHotBannerConfig,
+  readLicenseTemplates,
   readMembershipTiers,
   readStorefrontPricing,
+  readVerificationIndex,
   recordToBeat,
   recordToSong,
   type ActivityFeedItem,
@@ -109,6 +116,100 @@ export function usePublishedStorefrontPricing() {
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+}
+
+export function usePublishedHotBanner() {
+  const query = useQuery({
+    queryKey: ["public-site-config", HOT_BANNER_SLUG],
+    queryFn: async () => {
+      const result = await services()
+        .repository<ContentRecord>("site_configuration")
+        .list({
+          status: "published",
+          perPage: 25,
+          orderBy: "updated_at",
+          ascending: false,
+        });
+      if (result.error) {
+        return DEFAULT_HOT_BANNER_CONFIG;
+      }
+      const record =
+        result.data.items.find(
+          (item) => item.slug === HOT_BANNER_SLUG && item.deleted_at === null,
+        ) ?? null;
+      return readHotBannerConfig(record);
+    },
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+
+  return {
+    config: query.data ?? DEFAULT_HOT_BANNER_CONFIG,
+    pending: query.isPending,
+    error: query.error,
+  };
+}
+
+export function usePublishedLicenseTemplates() {
+  const query = useQuery({
+    queryKey: ["public-site-config", BEAT_LICENSE_TEMPLATES_SLUG],
+    queryFn: async () => {
+      const result = await services()
+        .repository<ContentRecord>("site_configuration")
+        .list({
+          status: "published",
+          perPage: 25,
+          orderBy: "updated_at",
+          ascending: false,
+        });
+      if (result.error) {
+        return readLicenseTemplates(null);
+      }
+      const record =
+        result.data.items.find(
+          (item) => item.slug === BEAT_LICENSE_TEMPLATES_SLUG && item.deleted_at === null,
+        ) ?? null;
+      return readLicenseTemplates(record);
+    },
+    staleTime: 60_000,
+  });
+
+  return {
+    templates: query.data ?? readLicenseTemplates(null),
+    pending: query.isPending,
+  };
+}
+
+export function usePublicVerificationIndex() {
+  const query = useQuery({
+    queryKey: ["public-site-config", LICENCE_VERIFY_INDEX_SLUG],
+    queryFn: async () => {
+      const result = await services()
+        .repository<ContentRecord>("site_configuration")
+        .list({
+          status: "published",
+          perPage: 40,
+          orderBy: "updated_at",
+          ascending: false,
+        });
+      if (result.error) return [];
+      const record =
+        result.data.items.find(
+          (item) => item.slug === LICENCE_VERIFY_INDEX_SLUG && item.deleted_at === null,
+        ) ?? null;
+      return readVerificationIndex(record);
+    },
+    staleTime: 20_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+
+  return {
+    entries: query.data ?? [],
+    pending: query.isPending,
+    refetch: query.refetch,
+  };
 }
 
 export function useLatestActivity(limit = 5) {

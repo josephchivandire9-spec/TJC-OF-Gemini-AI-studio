@@ -11,6 +11,10 @@ import { SiteSettingsManager } from "@/components/dashboard/site-settings-manage
 import { ContentManager } from "@/components/dashboard/content-manager";
 import { BeatsManager } from "@/components/dashboard/beats-manager";
 import { StorefrontManager } from "@/components/dashboard/storefront-manager";
+import { HotBannerManager } from "@/components/dashboard/hot-banner-manager";
+import { LicenseTemplatesManager } from "@/components/dashboard/license-templates-manager";
+import { LicenceRegisterManager } from "@/components/dashboard/licence-register-manager";
+import { OrdersManager } from "@/components/dashboard/orders-manager";
 import { AICenter } from "@/components/dashboard/ai-center";
 import { AIManagement } from "@/components/dashboard/ai-management";
 import { getContentSchema } from "@/config/content-schemas";
@@ -105,6 +109,22 @@ function ModulePage() {
 
   if (module.resource === "activity_logs") {
     return <ActivityLogsManager />;
+  }
+
+  if (module.slug === "orders") {
+    return <OrdersManager />;
+  }
+
+  if (module.slug === "hot-banner") {
+    return <HotBannerManager />;
+  }
+
+  if (module.slug === "license-templates") {
+    return <LicenseTemplatesManager />;
+  }
+
+  if (module.slug === "licence-register") {
+    return <LicenceRegisterManager />;
   }
 
   if (module.slug === "beats") {

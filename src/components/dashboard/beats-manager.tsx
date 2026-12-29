@@ -51,6 +51,8 @@ import { SafeImage } from "@/components/public/home/safe-image";
 import { getMediaRef, mediaUrl, safeExternalUrl, type MediaRef } from "@/lib/media";
 import { services } from "@/services";
 import type { ContentRecord, ContentStatus } from "@/types";
+import { formatBeatId } from "@/config/licence-agreement";
+import { usePublishedLicenseTemplates } from "@/hooks/use-storefront-data";
 import {
   BEAT_GENRES,
   BEAT_MOODS,
@@ -58,6 +60,7 @@ import {
   computeAutoBeatPreviews,
   formatDuration,
   isBeatRecord,
+  type BeatLicenseTier,
 } from "@/types/storefront";
 
 const STATUS_OPTIONS: Array<{ value: ContentStatus; label: string; description: string }> = [
@@ -68,7 +71,27 @@ const STATUS_OPTIONS: Array<{ value: ContentStatus; label: string; description: 
   { value: "archived", label: "Archived", description: "Removed from sale and kept for records." },
 ];
 
+const DURATION_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "12", label: "1 Year" },
+  { value: "24", label: "2 Years" },
+  { value: "36", label: "3 Years" },
+  { value: "60", label: "5 Years" },
+  { value: "120", label: "10 Years" },
+  { value: "perpetual", label: "Perpetual" },
+];
+
+function durationValueFromMonths(months: number | null | undefined): string {
+  return months === null || months === undefined ? "perpetual" : String(months);
+}
+
+function durationMonthsFromValue(value: string): number | null {
+  if (!value || value === "perpetual") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
 interface BeatDraft {
+  beatCode: string;
   title: string;
   producer: string;
   genre: string;
@@ -79,6 +102,7 @@ interface BeatDraft {
   description: string;
   lyricsSheet: string;
   featured: boolean;
+  soldExclusively: boolean;
   cover: MediaRef | null;
   coverUrl: string;
   audio: MediaRef | null;
@@ -91,14 +115,22 @@ interface BeatDraft {
   preview2End: string;
   preview2Clip: MediaRef | null;
   basicPriceUsd: string;
+  basicDuration: string;
   basicFormats: string;
   basicLimit: string;
   basicRights: string;
   premiumPriceUsd: string;
+  premiumDuration: string;
   premiumFormats: string;
   premiumLimit: string;
   premiumRights: string;
+  unlimitedPriceUsd: string;
+  unlimitedDuration: string;
+  unlimitedFormats: string;
+  unlimitedLimit: string;
+  unlimitedRights: string;
   exclusivePriceUsd: string;
+  exclusiveDuration: string;
   exclusiveFormats: string;
   exclusiveLimit: string;
   exclusiveRights: string;
@@ -106,10 +138,15 @@ interface BeatDraft {
   scheduledFor: string;
 }
 
-function emptyBeatDraft(): BeatDraft {
+function emptyBeatDraft(
+  templates?: [BeatLicenseTier, BeatLicenseTier, BeatLicenseTier, BeatLicenseTier],
+  nextBeatCode?: string,
+): BeatDraft {
+  const tiers = templates ?? DEFAULT_LICENSE_TIERS;
   return {
+    beatCode: nextBeatCode ?? formatBeatId(1),
     title: "",
-    producer: "TJC",
+    producer: "TJC Thulani Joseph",
     genre: "Afrobeats",
     mood: "Energetic",
     bpm: "110",
@@ -118,6 +155,7 @@ function emptyBeatDraft(): BeatDraft {
     description: "",
     lyricsSheet: "",
     featured: false,
+    soldExclusively: false,
     cover: null,
     coverUrl: "",
     audio: null,
@@ -129,18 +167,26 @@ function emptyBeatDraft(): BeatDraft {
     preview2Start: "45",
     preview2End: "75",
     preview2Clip: null,
-    basicPriceUsd: String(DEFAULT_LICENSE_TIERS[0]!.priceUsd),
-    basicFormats: DEFAULT_LICENSE_TIERS[0]!.formats,
-    basicLimit: DEFAULT_LICENSE_TIERS[0]!.distributionLimit,
-    basicRights: DEFAULT_LICENSE_TIERS[0]!.rights.join("\n"),
-    premiumPriceUsd: String(DEFAULT_LICENSE_TIERS[1]!.priceUsd),
-    premiumFormats: DEFAULT_LICENSE_TIERS[1]!.formats,
-    premiumLimit: DEFAULT_LICENSE_TIERS[1]!.distributionLimit,
-    premiumRights: DEFAULT_LICENSE_TIERS[1]!.rights.join("\n"),
-    exclusivePriceUsd: String(DEFAULT_LICENSE_TIERS[2]!.priceUsd),
-    exclusiveFormats: DEFAULT_LICENSE_TIERS[2]!.formats,
-    exclusiveLimit: DEFAULT_LICENSE_TIERS[2]!.distributionLimit,
-    exclusiveRights: DEFAULT_LICENSE_TIERS[2]!.rights.join("\n"),
+    basicPriceUsd: String(tiers[0].priceUsd),
+    basicDuration: durationValueFromMonths(tiers[0].durationMonths),
+    basicFormats: tiers[0].formats,
+    basicLimit: tiers[0].distributionLimit,
+    basicRights: tiers[0].rights.join("\n"),
+    premiumPriceUsd: String(tiers[1].priceUsd),
+    premiumDuration: durationValueFromMonths(tiers[1].durationMonths),
+    premiumFormats: tiers[1].formats,
+    premiumLimit: tiers[1].distributionLimit,
+    premiumRights: tiers[1].rights.join("\n"),
+    unlimitedPriceUsd: String(tiers[2].priceUsd),
+    unlimitedDuration: durationValueFromMonths(tiers[2].durationMonths),
+    unlimitedFormats: tiers[2].formats,
+    unlimitedLimit: tiers[2].distributionLimit,
+    unlimitedRights: tiers[2].rights.join("\n"),
+    exclusivePriceUsd: String(tiers[3].priceUsd),
+    exclusiveDuration: durationValueFromMonths(tiers[3].durationMonths),
+    exclusiveFormats: tiers[3].formats,
+    exclusiveLimit: tiers[3].distributionLimit,
+    exclusiveRights: tiers[3].rights.join("\n"),
     status: "draft",
     scheduledFor: "",
   };
@@ -163,9 +209,21 @@ function draftFromRecord(record: ContentRecord): BeatDraft {
     return fallback.join("\n");
   };
 
+  const durationMetaValue = (key: string, fallback: number | null): string => {
+    const raw = meta[key];
+    if (raw === null || raw === "perpetual") return "perpetual";
+    if (raw === undefined || raw === "") return durationValueFromMonths(fallback);
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? String(Math.round(n)) : durationValueFromMonths(fallback);
+  };
+
   return {
+    beatCode:
+      typeof meta["beat_code"] === "string" && meta["beat_code"].trim()
+        ? meta["beat_code"].trim()
+        : `TJC-BEAT-${record.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase().padStart(6, "0")}`,
     title: record.title ?? "",
-    producer: typeof meta["artist"] === "string" ? meta["artist"] : "TJC",
+    producer: typeof meta["artist"] === "string" ? meta["artist"] : "TJC Thulani Joseph",
     genre: record.category ?? "Afrobeats",
     mood: typeof meta["mood"] === "string" ? meta["mood"] : "Energetic",
     bpm: meta["bpm"] !== undefined && meta["bpm"] !== null ? String(meta["bpm"]) : "110",
@@ -178,6 +236,7 @@ function draftFromRecord(record: ContentRecord): BeatDraft {
     description: record.description ?? "",
     lyricsSheet: record.body ?? (typeof meta["lyrics_sheet"] === "string" ? meta["lyrics_sheet"] : ""),
     featured: Boolean(meta["featured"]),
+    soldExclusively: Boolean(meta["sold_exclusively"]),
     cover: getMediaRef(meta, "cover"),
     coverUrl: typeof meta["cover_url"] === "string" ? meta["cover_url"] : "",
     audio: getMediaRef(meta, "audio"),
@@ -189,18 +248,26 @@ function draftFromRecord(record: ContentRecord): BeatDraft {
     preview2Start: meta["preview_2_start"] !== undefined ? String(meta["preview_2_start"]) : "45",
     preview2End: meta["preview_2_end"] !== undefined ? String(meta["preview_2_end"]) : "75",
     preview2Clip: getMediaRef(meta, "preview_2_clip"),
-    basicPriceUsd: String(meta["basic_price_usd"] ?? DEFAULT_LICENSE_TIERS[0]!.priceUsd),
-    basicFormats: typeof meta["basic_formats"] === "string" ? meta["basic_formats"] : DEFAULT_LICENSE_TIERS[0]!.formats,
-    basicLimit: typeof meta["basic_limit"] === "string" ? meta["basic_limit"] : DEFAULT_LICENSE_TIERS[0]!.distributionLimit,
-    basicRights: rightsString("basic_rights", DEFAULT_LICENSE_TIERS[0]!.rights),
-    premiumPriceUsd: String(meta["premium_price_usd"] ?? DEFAULT_LICENSE_TIERS[1]!.priceUsd),
-    premiumFormats: typeof meta["premium_formats"] === "string" ? meta["premium_formats"] : DEFAULT_LICENSE_TIERS[1]!.formats,
-    premiumLimit: typeof meta["premium_limit"] === "string" ? meta["premium_limit"] : DEFAULT_LICENSE_TIERS[1]!.distributionLimit,
-    premiumRights: rightsString("premium_rights", DEFAULT_LICENSE_TIERS[1]!.rights),
-    exclusivePriceUsd: String(meta["exclusive_price_usd"] ?? DEFAULT_LICENSE_TIERS[2]!.priceUsd),
-    exclusiveFormats: typeof meta["exclusive_formats"] === "string" ? meta["exclusive_formats"] : DEFAULT_LICENSE_TIERS[2]!.formats,
-    exclusiveLimit: typeof meta["exclusive_limit"] === "string" ? meta["exclusive_limit"] : DEFAULT_LICENSE_TIERS[2]!.distributionLimit,
-    exclusiveRights: rightsString("exclusive_rights", DEFAULT_LICENSE_TIERS[2]!.rights),
+    basicPriceUsd: String(meta["basic_price_usd"] ?? DEFAULT_LICENSE_TIERS[0].priceUsd),
+    basicDuration: durationMetaValue("basic_duration_months", DEFAULT_LICENSE_TIERS[0].durationMonths),
+    basicFormats: typeof meta["basic_formats"] === "string" ? meta["basic_formats"] : DEFAULT_LICENSE_TIERS[0].formats,
+    basicLimit: typeof meta["basic_limit"] === "string" ? meta["basic_limit"] : DEFAULT_LICENSE_TIERS[0].distributionLimit,
+    basicRights: rightsString("basic_rights", DEFAULT_LICENSE_TIERS[0].rights),
+    premiumPriceUsd: String(meta["premium_price_usd"] ?? DEFAULT_LICENSE_TIERS[1].priceUsd),
+    premiumDuration: durationMetaValue("premium_duration_months", DEFAULT_LICENSE_TIERS[1].durationMonths),
+    premiumFormats: typeof meta["premium_formats"] === "string" ? meta["premium_formats"] : DEFAULT_LICENSE_TIERS[1].formats,
+    premiumLimit: typeof meta["premium_limit"] === "string" ? meta["premium_limit"] : DEFAULT_LICENSE_TIERS[1].distributionLimit,
+    premiumRights: rightsString("premium_rights", DEFAULT_LICENSE_TIERS[1].rights),
+    unlimitedPriceUsd: String(meta["unlimited_price_usd"] ?? DEFAULT_LICENSE_TIERS[2].priceUsd),
+    unlimitedDuration: durationMetaValue("unlimited_duration_months", DEFAULT_LICENSE_TIERS[2].durationMonths),
+    unlimitedFormats: typeof meta["unlimited_formats"] === "string" ? meta["unlimited_formats"] : DEFAULT_LICENSE_TIERS[2].formats,
+    unlimitedLimit: typeof meta["unlimited_limit"] === "string" ? meta["unlimited_limit"] : DEFAULT_LICENSE_TIERS[2].distributionLimit,
+    unlimitedRights: rightsString("unlimited_rights", DEFAULT_LICENSE_TIERS[2].rights),
+    exclusivePriceUsd: String(meta["exclusive_price_usd"] ?? DEFAULT_LICENSE_TIERS[3].priceUsd),
+    exclusiveDuration: durationMetaValue("exclusive_duration_months", DEFAULT_LICENSE_TIERS[3].durationMonths),
+    exclusiveFormats: typeof meta["exclusive_formats"] === "string" ? meta["exclusive_formats"] : DEFAULT_LICENSE_TIERS[3].formats,
+    exclusiveLimit: typeof meta["exclusive_limit"] === "string" ? meta["exclusive_limit"] : DEFAULT_LICENSE_TIERS[3].distributionLimit,
+    exclusiveRights: rightsString("exclusive_rights", DEFAULT_LICENSE_TIERS[3].rights),
     status: record.status,
     scheduledFor: record.status === "scheduled" ? isoToDateTimeLocal(record.published_at) : "",
   };
@@ -235,6 +302,7 @@ export function BeatsManager() {
   const queryClient = useQueryClient();
   const repo = useMemo(() => services().repository<ContentRecord>("songs"), []);
   const auditionRef = useRef<HTMLAudioElement>(null);
+  const { templates: licenseTemplates } = usePublishedLicenseTemplates();
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -383,9 +451,10 @@ export function BeatsManager() {
 
       const basicPrice = Number(draft.basicPriceUsd);
       const premiumPrice = Number(draft.premiumPriceUsd);
+      const unlimitedPrice = Number(draft.unlimitedPriceUsd);
       const exclusivePrice = Number(draft.exclusivePriceUsd);
-      if (basicPrice <= 0 || premiumPrice <= 0 || exclusivePrice <= 0) {
-        throw new Error("All three license tier prices must be greater than 0 USD.");
+      if (basicPrice <= 0 || premiumPrice <= 0 || unlimitedPrice <= 0 || exclusivePrice <= 0) {
+        throw new Error("All four license tier prices must be greater than 0 USD.");
       }
 
       if (draft.status === "scheduled" && !draft.scheduledFor) {
@@ -400,12 +469,14 @@ export function BeatsManager() {
       const metadata: Record<string, unknown> = {
         ...(record?.metadata ?? {}),
         item_type: "beat",
-        artist: draft.producer.trim() || "TJC",
+        beat_code: draft.beatCode.trim() || formatBeatId(1),
+        artist: draft.producer.trim() || "TJC Thulani Joseph",
         mood: draft.mood.trim() || "Energetic",
         bpm: Math.round(bpm),
         musical_key: draft.musicalKey.trim() || "C minor",
         tags_text: draft.tagsText.trim(),
         featured: draft.featured,
+        sold_exclusively: draft.soldExclusively,
         cover: draft.cover,
         cover_url: safeExternalUrl(draft.coverUrl),
         audio: draft.audio,
@@ -418,14 +489,22 @@ export function BeatsManager() {
         preview_2_end: Math.max(1, Math.round(p2End)),
         preview_2_clip: draft.preview2Clip,
         basic_price_usd: basicPrice,
+        basic_duration_months: durationMonthsFromValue(draft.basicDuration),
         basic_formats: draft.basicFormats.trim(),
         basic_limit: draft.basicLimit.trim(),
         basic_rights: parseLines(draft.basicRights),
         premium_price_usd: premiumPrice,
+        premium_duration_months: durationMonthsFromValue(draft.premiumDuration),
         premium_formats: draft.premiumFormats.trim(),
         premium_limit: draft.premiumLimit.trim(),
         premium_rights: parseLines(draft.premiumRights),
+        unlimited_price_usd: unlimitedPrice,
+        unlimited_duration_months: durationMonthsFromValue(draft.unlimitedDuration),
+        unlimited_formats: draft.unlimitedFormats.trim(),
+        unlimited_limit: draft.unlimitedLimit.trim(),
+        unlimited_rights: parseLines(draft.unlimitedRights),
         exclusive_price_usd: exclusivePrice,
+        exclusive_duration_months: durationMonthsFromValue(draft.exclusiveDuration),
         exclusive_formats: draft.exclusiveFormats.trim(),
         exclusive_limit: draft.exclusiveLimit.trim(),
         exclusive_rights: parseLines(draft.exclusiveRights),
@@ -500,13 +579,17 @@ export function BeatsManager() {
     onError: (err: Error) => toast.error("Could not delete beat", { description: err.message }),
   });
 
-  const beats = (list.data?.data?.items ?? [])
-    .filter((item) => isBeatRecord(item))
+  const allBeats = (list.data?.data?.items ?? []).filter((item) => isBeatRecord(item));
+  const nextBeatCode = formatBeatId(allBeats.length + 1);
+
+  const beats = allBeats
     .filter((item) => statusFilter === "all" || item.status === statusFilter)
     .filter((item) => {
       const q = search.trim().toLowerCase();
       if (!q) return true;
-      return `${item.title ?? ""} ${item.category ?? ""}`.toLowerCase().includes(q);
+      const meta = (item.metadata ?? {}) as Record<string, unknown>;
+      const beatCode = typeof meta["beat_code"] === "string" ? meta["beat_code"] : "";
+      return `${item.title ?? ""} ${item.category ?? ""} ${beatCode}`.toLowerCase().includes(q);
     });
 
   const updateDraft = <K extends keyof BeatDraft>(key: K, value: BeatDraft[K]) => {
@@ -539,7 +622,7 @@ export function BeatsManager() {
           className="rounded-full"
           onClick={() => {
             stopAudition();
-            setEditing({ record: null, draft: emptyBeatDraft() });
+            setEditing({ record: null, draft: emptyBeatDraft(licenseTemplates, nextBeatCode) });
           }}
         >
           <Plus className="size-4" aria-hidden />
@@ -593,7 +676,7 @@ export function BeatsManager() {
             </p>
             <Button
               className="mt-5 rounded-full"
-              onClick={() => setEditing({ record: null, draft: emptyBeatDraft() })}
+              onClick={() => setEditing({ record: null, draft: emptyBeatDraft(licenseTemplates, nextBeatCode) })}
             >
               <Plus className="size-4" aria-hidden />
               Upload first beat
@@ -609,6 +692,11 @@ export function BeatsManager() {
             const published = item.status === "published";
             const bpm = meta["bpm"] ? `${meta["bpm"]} BPM` : "";
             const key = typeof meta["musical_key"] === "string" ? meta["musical_key"] : "";
+            const beatCode =
+              typeof meta["beat_code"] === "string" && meta["beat_code"].trim()
+                ? meta["beat_code"].trim()
+                : "";
+            const soldExclusively = Boolean(meta["sold_exclusively"]);
             const basicPrice = Number(meta["basic_price_usd"] ?? 29);
 
             return (
@@ -619,11 +707,18 @@ export function BeatsManager() {
                 <CardContent className="space-y-3 p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h2 className="truncate font-display text-base font-semibold">
-                        {item.title ?? "Untitled Beat"}
-                      </h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate font-display text-base font-semibold">
+                          {item.title ?? "Untitled Beat"}
+                        </h2>
+                        {soldExclusively && (
+                          <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-rose-300">
+                            <Lock className="size-2.5" aria-hidden /> Sold Exclusively
+                          </span>
+                        )}
+                      </div>
                       <p className="numeric text-xs text-muted-foreground">
-                        {[item.category, bpm, key].filter(Boolean).join(" · ")}
+                        {[beatCode, item.category, bpm, key].filter(Boolean).join(" · ")}
                       </p>
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-gold/80">
@@ -633,7 +728,7 @@ export function BeatsManager() {
                   </div>
 
                   <p className="numeric font-mono text-xs text-gold">
-                    Basic ${basicPrice.toFixed(0)} · Preview 1 ({String(meta["preview_1_start"] ?? 0)}–{String(meta["preview_1_end"] ?? 30)}s) · Preview 2 ({String(meta["preview_2_start"] ?? 45)}–{String(meta["preview_2_end"] ?? 75)}s)
+                    From ${basicPrice.toFixed(0)} (4 tiers) · P1 ({String(meta["preview_1_start"] ?? 0)}–{String(meta["preview_1_end"] ?? 30)}s) · P2 ({String(meta["preview_2_start"] ?? 45)}–{String(meta["preview_2_end"] ?? 75)}s)
                   </p>
 
                   <div className="flex flex-wrap gap-2">
@@ -755,6 +850,17 @@ export function BeatsManager() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
+                  <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
+                    Beat ID (permanent catalogue code)
+                  </p>
+                  <Input
+                    value={editing.draft.beatCode}
+                    onChange={(e) => updateDraft("beatCode", e.target.value.toUpperCase())}
+                    placeholder="TJC-BEAT-000001"
+                    className="numeric font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Tags (comma separated)</p>
                   <Input
                     value={editing.draft.tagsText}
@@ -762,12 +868,19 @@ export function BeatsManager() {
                     placeholder="afro, night, bounce"
                   />
                 </div>
-                <label className="flex items-center gap-3 pt-6 text-sm">
+                <label className="flex items-center gap-3 text-sm">
                   <Checkbox
                     checked={editing.draft.featured}
                     onCheckedChange={(c) => updateDraft("featured", c === true)}
                   />
                   Feature at top of Beat Store
+                </label>
+                <label className="flex items-center gap-3 text-sm text-rose-200/90">
+                  <Checkbox
+                    checked={editing.draft.soldExclusively}
+                    onCheckedChange={(c) => updateDraft("soldExclusively", c === true)}
+                  />
+                  Sold Exclusively (locks beat from new sales)
                 </label>
               </div>
 
@@ -933,105 +1046,105 @@ export function BeatsManager() {
                 </div>
               </div>
 
-              {/* License Tiers Pricing */}
+              {/* License Tiers Pricing (4 Approved Tiers) */}
               <div className="space-y-4 border-t border-border pt-5">
-                <h3 className="font-display text-base font-semibold">License Tiers (USD base prices)</h3>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="space-y-2 rounded-lg border border-border bg-background/40 p-4">
-                    <p className="font-display text-sm font-semibold text-gold">Basic</p>
-                    <Input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={editing.draft.basicPriceUsd}
-                      onChange={(e) => updateDraft("basicPriceUsd", e.target.value)}
-                      className="numeric font-mono"
-                      placeholder="29"
-                    />
-                    <Input
-                      value={editing.draft.basicFormats}
-                      onChange={(e) => updateDraft("basicFormats", e.target.value)}
-                      placeholder="Formats"
-                      className="text-xs"
-                    />
-                    <Input
-                      value={editing.draft.basicLimit}
-                      onChange={(e) => updateDraft("basicLimit", e.target.value)}
-                      placeholder="Distribution limit"
-                      className="text-xs"
-                    />
-                    <Textarea
-                      rows={3}
-                      value={editing.draft.basicRights}
-                      onChange={(e) => updateDraft("basicRights", e.target.value)}
-                      placeholder="One right per line"
-                      className="text-xs"
-                    />
-                  </div>
-
-                  <div className="space-y-2 rounded-lg border border-gold/40 bg-background/40 p-4">
-                    <p className="font-display text-sm font-semibold text-gold">Premium</p>
-                    <Input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={editing.draft.premiumPriceUsd}
-                      onChange={(e) => updateDraft("premiumPriceUsd", e.target.value)}
-                      className="numeric font-mono"
-                      placeholder="79"
-                    />
-                    <Input
-                      value={editing.draft.premiumFormats}
-                      onChange={(e) => updateDraft("premiumFormats", e.target.value)}
-                      placeholder="Formats"
-                      className="text-xs"
-                    />
-                    <Input
-                      value={editing.draft.premiumLimit}
-                      onChange={(e) => updateDraft("premiumLimit", e.target.value)}
-                      placeholder="Distribution limit"
-                      className="text-xs"
-                    />
-                    <Textarea
-                      rows={3}
-                      value={editing.draft.premiumRights}
-                      onChange={(e) => updateDraft("premiumRights", e.target.value)}
-                      placeholder="One right per line"
-                      className="text-xs"
-                    />
-                  </div>
-
-                  <div className="space-y-2 rounded-lg border border-border bg-background/40 p-4">
-                    <p className="font-display text-sm font-semibold text-gold">Exclusive</p>
-                    <Input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={editing.draft.exclusivePriceUsd}
-                      onChange={(e) => updateDraft("exclusivePriceUsd", e.target.value)}
-                      className="numeric font-mono"
-                      placeholder="299"
-                    />
-                    <Input
-                      value={editing.draft.exclusiveFormats}
-                      onChange={(e) => updateDraft("exclusiveFormats", e.target.value)}
-                      placeholder="Formats"
-                      className="text-xs"
-                    />
-                    <Input
-                      value={editing.draft.exclusiveLimit}
-                      onChange={(e) => updateDraft("exclusiveLimit", e.target.value)}
-                      placeholder="Distribution limit"
-                      className="text-xs"
-                    />
-                    <Textarea
-                      rows={3}
-                      value={editing.draft.exclusiveRights}
-                      onChange={(e) => updateDraft("exclusiveRights", e.target.value)}
-                      placeholder="One right per line"
-                      className="text-xs"
-                    />
-                  </div>
+                <h3 className="font-display text-base font-semibold">
+                  License Tiers — 4 Approved Packages (USD base prices)
+                </h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        label: "Basic (Non-Exclusive)",
+                        accent: "border-border",
+                        priceKey: "basicPriceUsd",
+                        durationKey: "basicDuration",
+                        formatsKey: "basicFormats",
+                        limitKey: "basicLimit",
+                        rightsKey: "basicRights",
+                        placeholder: "29",
+                      },
+                      {
+                        label: "Premium (Recommended)",
+                        accent: "border-gold/50",
+                        priceKey: "premiumPriceUsd",
+                        durationKey: "premiumDuration",
+                        formatsKey: "premiumFormats",
+                        limitKey: "premiumLimit",
+                        rightsKey: "premiumRights",
+                        placeholder: "79",
+                      },
+                      {
+                        label: "Unlimited (Non-Exclusive)",
+                        accent: "border-border",
+                        priceKey: "unlimitedPriceUsd",
+                        durationKey: "unlimitedDuration",
+                        formatsKey: "unlimitedFormats",
+                        limitKey: "unlimitedLimit",
+                        rightsKey: "unlimitedRights",
+                        placeholder: "149",
+                      },
+                      {
+                        label: "Exclusive (Locks Beat)",
+                        accent: "border-rose-500/40",
+                        priceKey: "exclusivePriceUsd",
+                        durationKey: "exclusiveDuration",
+                        formatsKey: "exclusiveFormats",
+                        limitKey: "exclusiveLimit",
+                        rightsKey: "exclusiveRights",
+                        placeholder: "499",
+                      },
+                    ] as const
+                  ).map((tier) => (
+                    <div key={tier.priceKey} className={`space-y-2 rounded-lg border ${tier.accent} bg-background/40 p-4`}>
+                      <p className="font-display text-sm font-semibold text-gold">{tier.label}</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={editing.draft[tier.priceKey]}
+                          onChange={(e) => updateDraft(tier.priceKey, e.target.value)}
+                          className="numeric font-mono"
+                          placeholder={tier.placeholder}
+                        />
+                        <Select
+                          value={editing.draft[tier.durationKey]}
+                          onValueChange={(v) => updateDraft(tier.durationKey, v)}
+                        >
+                          <SelectTrigger className="text-xs">
+                            <SelectValue placeholder="Validity" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {DURATION_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Input
+                        value={editing.draft[tier.formatsKey]}
+                        onChange={(e) => updateDraft(tier.formatsKey, e.target.value)}
+                        placeholder="Formats"
+                        className="text-xs"
+                      />
+                      <Input
+                        value={editing.draft[tier.limitKey]}
+                        onChange={(e) => updateDraft(tier.limitKey, e.target.value)}
+                        placeholder="Distribution limit"
+                        className="text-xs"
+                      />
+                      <Textarea
+                        rows={3}
+                        value={editing.draft[tier.rightsKey]}
+                        onChange={(e) => updateDraft(tier.rightsKey, e.target.value)}
+                        placeholder="One right per line"
+                        className="text-xs"
+                      />
+                    </div>
+                  ))}
                 </div>
               </div>
 

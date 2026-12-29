@@ -1,19 +1,41 @@
 import { DEFAULT_PRICING_CONFIG, type PricingConfig } from "@/config/currency";
-import { externalMediaProvider, isDirectMediaUrl, resolveMedia } from "@/lib/media";
+import {
+  CURRENT_AGREEMENT_VERSION,
+  PLATFORM_IDENTITY,
+  PRODUCER_IDENTITY,
+  formatDurationLabel,
+  maskBuyerName,
+  type EffectiveLicenceStatus,
+} from "@/config/licence-agreement";
+import { externalMediaProvider, getMediaRef, isDirectMediaUrl, mediaUrl, resolveMedia, safeExternalUrl, type MediaRef } from "@/lib/media";
 import type { ContentRecord } from "@/types";
 
 export const STOREFRONT_PRICING_SLUG = "storefront-pricing";
 export const MEMBERSHIP_TIERS_SLUG = "membership-tiers";
+export const HOT_BANNER_SLUG = "hot-banner";
+export const BEAT_LICENSE_TEMPLATES_SLUG = "beat-license-templates";
+export const LICENCE_REGISTER_SLUG = "licence-register";
+export const LICENCE_VERIFY_INDEX_SLUG = "licence-verify-index";
+export const ORDER_SUBJECT_PREFIX = "[ORDER:";
+export const MEMBERSHIP_SUBJECT_PREFIX = "[MEMBERSHIP:";
 
-export type LicenseTierId = "basic" | "premium" | "exclusive";
+export type LicenseTierId = "basic" | "premium" | "unlimited" | "exclusive";
+export type LicenseCategory = "non_exclusive" | "exclusive";
 
 export interface BeatLicenseTier {
   id: LicenseTierId;
   name: string;
+  category: LicenseCategory;
   priceUsd: number;
+  durationMonths: number | null;
+  durationLabel: string;
   formats: string;
   distributionLimit: string;
   rights: string[];
+  commercialMonetization: boolean;
+  distributionAllowed: boolean;
+  includesMp3: boolean;
+  includesWav: boolean;
   includesLyrics: boolean;
   includesStems: boolean;
   recommended?: boolean;
@@ -29,6 +51,7 @@ export interface BeatPreviewSegment {
 
 export interface StorefrontBeat {
   id: string;
+  beatCode: string;
   title: string;
   producer: string;
   genre: string;
@@ -45,6 +68,7 @@ export interface StorefrontBeat {
   licenses: BeatLicenseTier[];
   publishedAt: string | null;
   featured: boolean;
+  soldExclusively: boolean;
 }
 
 export interface StorefrontSong {
@@ -119,50 +143,101 @@ export const BPM_RANGES = [
   { id: "high", label: "146+", min: 146, max: 300 },
 ] as const;
 
-export const DEFAULT_LICENSE_TIERS: BeatLicenseTier[] = [
+export const DEFAULT_LICENSE_TIERS: [BeatLicenseTier, BeatLicenseTier, BeatLicenseTier, BeatLicenseTier] = [
   {
     id: "basic",
     name: "Basic",
+    category: "non_exclusive",
     priceUsd: 29,
-    formats: "Untagged MP3 (320kbps)",
-    distributionLimit: "Up to 5,000 streams · Non-profit / demo use",
+    durationMonths: 24,
+    durationLabel: "2 Years",
+    formats: "High-Quality MP3",
+    distributionLimit: "Up to 5,000 streams · Commercial release",
     rights: [
-      "1 music release",
+      "Non-exclusive commercial music release",
+      "Streaming monetisation permitted",
+      "Spotify, Apple Music, YouTube Music, Deezer & Amazon Music",
       "Up to 5,000 audio streams",
-      "Credit required: Prod. by TJC",
+      "Credit required: Produced by TJC Thulani Joseph · Licensed through TJC OS",
     ],
+    commercialMonetization: true,
+    distributionAllowed: true,
+    includesMp3: true,
+    includesWav: false,
     includesLyrics: false,
     includesStems: false,
   },
   {
     id: "premium",
     name: "Premium",
+    category: "non_exclusive",
     priceUsd: 79,
-    formats: "WAV + Untagged MP3",
+    durationMonths: 60,
+    durationLabel: "5 Years",
+    formats: "MP3 + WAV",
     distributionLimit: "Up to 250,000 streams · Commercial release",
     rights: [
-      "Commercial streaming & sales",
-      "1 music video allowed",
+      "Non-exclusive commercial music release",
+      "Streaming monetisation permitted",
+      "Spotify, Apple Music, YouTube Music, Deezer & Amazon Music",
+      "Up to 250,000 audio streams · 1 music video",
       "Reference lyrics / notes included",
-      "Credit required: Prod. by TJC",
+      "Credit required: Produced by TJC Thulani Joseph · Licensed through TJC OS",
     ],
+    commercialMonetization: true,
+    distributionAllowed: true,
+    includesMp3: true,
+    includesWav: true,
     includesLyrics: true,
     includesStems: false,
     recommended: true,
   },
   {
+    id: "unlimited",
+    name: "Unlimited",
+    category: "non_exclusive",
+    priceUsd: 149,
+    durationMonths: 120,
+    durationLabel: "10 Years",
+    formats: "MP3 + WAV + Stems (when available)",
+    distributionLimit: "Extended commercial release · Subject to agreement",
+    rights: [
+      "Non-exclusive extended commercial release",
+      "Streaming monetisation permitted",
+      "Spotify, Apple Music, YouTube Music, Deezer & Amazon Music",
+      "Unlimited audio streams under agreement terms",
+      "Trackout stems included where available",
+      "Reference lyrics / notes included",
+      "Credit required: Produced by TJC Thulani Joseph · Licensed through TJC OS",
+    ],
+    commercialMonetization: true,
+    distributionAllowed: true,
+    includesMp3: true,
+    includesWav: true,
+    includesLyrics: true,
+    includesStems: true,
+  },
+  {
     id: "exclusive",
     name: "Exclusive",
-    priceUsd: 299,
-    formats: "WAV + Trackout Stems + MP3",
-    distributionLimit: "Unlimited streams & commercial rights",
+    category: "exclusive",
+    priceUsd: 499,
+    durationMonths: null,
+    durationLabel: "Perpetual",
+    formats: "MP3 + WAV + Trackout Stems (when available)",
+    distributionLimit: "Exclusive rights · Beat removed from new sales",
     rights: [
-      "Full exclusive ownership transfer",
-      "Unlimited streams, radio & live shows",
-      "Tracked-out stems included",
-      "Reference lyrics / notes included",
-      "Beat removed from public store after clearance",
+      "Exclusive rights as defined in the signed agreement",
+      "Beat removed from future non-exclusive sales after clearance",
+      "Earlier non-exclusive buyers retain previously granted rights",
+      "Unlimited commercial streams, radio & live performances",
+      "Trackout stems & reference notes included where available",
+      "Credit required: Produced by TJC Thulani Joseph · Licensed through TJC OS",
     ],
+    commercialMonetization: true,
+    distributionAllowed: true,
+    includesMp3: true,
+    includesWav: true,
     includesLyrics: true,
     includesStems: true,
   },
@@ -319,9 +394,10 @@ export function recordToBeat(item: ContentRecord): StorefrontBeat {
   const p1Clip = resolveDirectAudioUrl(item, "preview_1_clip");
   const p2Clip = resolveDirectAudioUrl(item, "preview_2_clip");
 
-  const basicPrice = Math.max(1, asNumber(meta["basic_price_usd"], DEFAULT_LICENSE_TIERS[0]!.priceUsd));
-  const premiumPrice = Math.max(1, asNumber(meta["premium_price_usd"], DEFAULT_LICENSE_TIERS[1]!.priceUsd));
-  const exclusivePrice = Math.max(1, asNumber(meta["exclusive_price_usd"], DEFAULT_LICENSE_TIERS[2]!.priceUsd));
+  const basicPrice = Math.max(1, asNumber(meta["basic_price_usd"], DEFAULT_LICENSE_TIERS[0].priceUsd));
+  const premiumPrice = Math.max(1, asNumber(meta["premium_price_usd"], DEFAULT_LICENSE_TIERS[1].priceUsd));
+  const unlimitedPrice = Math.max(1, asNumber(meta["unlimited_price_usd"], DEFAULT_LICENSE_TIERS[2].priceUsd));
+  const exclusivePrice = Math.max(1, asNumber(meta["exclusive_price_usd"], DEFAULT_LICENSE_TIERS[3].priceUsd));
 
   const tags = Array.isArray(item.tags)
     ? item.tags.filter(Boolean)
@@ -329,13 +405,53 @@ export function recordToBeat(item: ContentRecord): StorefrontBeat {
       ? meta["tags_text"].split(",").map((t) => t.trim()).filter(Boolean)
       : [];
 
+  const durationFromMeta = (key: string, fallback: number | null): number | null => {
+    const raw = meta[key];
+    if (raw === null || raw === "perpetual") return null;
+    if (raw === undefined || raw === "") return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
+  };
+
+  const buildTier = (
+    def: BeatLicenseTier,
+    prefix: "basic" | "premium" | "unlimited" | "exclusive",
+    priceUsd: number,
+  ): BeatLicenseTier => {
+    const durationMonths = durationFromMeta(`${prefix}_duration_months`, def.durationMonths);
+    const rawFormats = meta[`${prefix}_formats`];
+    const rawLimit = meta[`${prefix}_limit`];
+    return {
+      ...def,
+      priceUsd,
+      durationMonths,
+      durationLabel: formatDurationLabel(durationMonths),
+      formats:
+        typeof rawFormats === "string" && rawFormats.trim()
+          ? rawFormats.trim()
+          : def.formats,
+      distributionLimit:
+        typeof rawLimit === "string" && rawLimit.trim()
+          ? rawLimit.trim()
+          : def.distributionLimit,
+      rights: asStringArray(meta[`${prefix}_rights`], def.rights),
+    };
+  };
+
+  const fallbackCode = `TJC-BEAT-${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase().padStart(6, "0")}`;
+  const beatCode =
+    typeof meta["beat_code"] === "string" && meta["beat_code"].trim()
+      ? meta["beat_code"].trim()
+      : fallbackCode;
+
   return {
     id: item.id,
+    beatCode,
     title: item.title?.trim() || "Untitled Beat",
     producer:
       typeof meta["artist"] === "string" && meta["artist"].trim()
         ? meta["artist"].trim()
-        : "TJC",
+        : PRODUCER_IDENTITY,
     genre: item.category?.trim() || "Instrumental",
     mood: typeof meta["mood"] === "string" && meta["mood"].trim() ? meta["mood"].trim() : "Energetic",
     bpm: Math.max(40, Math.round(asNumber(meta["bpm"], 110))),
@@ -366,48 +482,14 @@ export function recordToBeat(item: ContentRecord): StorefrontBeat {
       },
     ],
     licenses: [
-      {
-        ...DEFAULT_LICENSE_TIERS[0]!,
-        priceUsd: basicPrice,
-        formats:
-          typeof meta["basic_formats"] === "string" && meta["basic_formats"].trim()
-            ? meta["basic_formats"].trim()
-            : DEFAULT_LICENSE_TIERS[0]!.formats,
-        distributionLimit:
-          typeof meta["basic_limit"] === "string" && meta["basic_limit"].trim()
-            ? meta["basic_limit"].trim()
-            : DEFAULT_LICENSE_TIERS[0]!.distributionLimit,
-        rights: asStringArray(meta["basic_rights"], DEFAULT_LICENSE_TIERS[0]!.rights),
-      },
-      {
-        ...DEFAULT_LICENSE_TIERS[1]!,
-        priceUsd: premiumPrice,
-        formats:
-          typeof meta["premium_formats"] === "string" && meta["premium_formats"].trim()
-            ? meta["premium_formats"].trim()
-            : DEFAULT_LICENSE_TIERS[1]!.formats,
-        distributionLimit:
-          typeof meta["premium_limit"] === "string" && meta["premium_limit"].trim()
-            ? meta["premium_limit"].trim()
-            : DEFAULT_LICENSE_TIERS[1]!.distributionLimit,
-        rights: asStringArray(meta["premium_rights"], DEFAULT_LICENSE_TIERS[1]!.rights),
-      },
-      {
-        ...DEFAULT_LICENSE_TIERS[2]!,
-        priceUsd: exclusivePrice,
-        formats:
-          typeof meta["exclusive_formats"] === "string" && meta["exclusive_formats"].trim()
-            ? meta["exclusive_formats"].trim()
-            : DEFAULT_LICENSE_TIERS[2]!.formats,
-        distributionLimit:
-          typeof meta["exclusive_limit"] === "string" && meta["exclusive_limit"].trim()
-            ? meta["exclusive_limit"].trim()
-            : DEFAULT_LICENSE_TIERS[2]!.distributionLimit,
-        rights: asStringArray(meta["exclusive_rights"], DEFAULT_LICENSE_TIERS[2]!.rights),
-      },
+      buildTier(DEFAULT_LICENSE_TIERS[0], "basic", basicPrice),
+      buildTier(DEFAULT_LICENSE_TIERS[1], "premium", premiumPrice),
+      buildTier(DEFAULT_LICENSE_TIERS[2], "unlimited", unlimitedPrice),
+      buildTier(DEFAULT_LICENSE_TIERS[3], "exclusive", exclusivePrice),
     ],
     publishedAt: item.published_at,
     featured: Boolean(meta["featured"]),
+    soldExclusively: Boolean(meta["sold_exclusively"]),
   };
 }
 
@@ -465,5 +547,648 @@ export function readStorefrontPricing(record: ContentRecord | null): PricingConf
         ? songDownloadUsdRaw
         : DEFAULT_PRICING_CONFIG.songDownloadUsd,
     rates: mergedRates,
+  };
+}
+
+/* ============================================================
+   HOT BANNER CONFIG (site_configuration slug: hot-banner)
+   ============================================================ */
+export type HotBannerMode = "auto" | "mixed" | "curated";
+export type HotBannerTarget = "/music" | "/beats" | "/videos" | "/blog" | "/membership";
+
+export const HOT_BANNER_TARGETS: Array<{ value: HotBannerTarget; label: string }> = [
+  { value: "/music", label: "Music" },
+  { value: "/beats", label: "Beat Store" },
+  { value: "/videos", label: "Videos" },
+  { value: "/blog", label: "Blog / Updates" },
+  { value: "/membership", label: "Membership" },
+];
+
+export interface HotBannerSlideConfig {
+  id: string;
+  tag: string;
+  title: string;
+  subtitle: string;
+  imageRef: MediaRef | null;
+  imageUrl: string;
+  resolvedImage: string | null;
+  to: HotBannerTarget;
+  ctaLabel: string;
+  enabled: boolean;
+}
+
+export interface HotBannerConfig {
+  mode: HotBannerMode;
+  intervalSec: number;
+  slides: HotBannerSlideConfig[];
+}
+
+export const DEFAULT_HOT_BANNER_CONFIG: HotBannerConfig = {
+  mode: "auto",
+  intervalSec: 5.5,
+  slides: [],
+};
+
+function sanitizeBannerTarget(value: unknown): HotBannerTarget {
+  const raw = String(value ?? "").trim();
+  if (
+    raw === "/music" ||
+    raw === "/beats" ||
+    raw === "/videos" ||
+    raw === "/blog" ||
+    raw === "/membership"
+  ) {
+    return raw;
+  }
+  return "/music";
+}
+
+function sanitizeBannerMode(value: unknown): HotBannerMode {
+  if (value === "curated" || value === "mixed" || value === "auto") return value;
+  return "auto";
+}
+
+export function readHotBannerConfig(record: ContentRecord | null): HotBannerConfig {
+  if (!record) return DEFAULT_HOT_BANNER_CONFIG;
+  const meta = (record.metadata ?? {}) as Record<string, unknown>;
+  const mode = sanitizeBannerMode(meta["mode"]);
+  const rawInterval = asNumber(meta["interval_sec"], 5.5);
+  const intervalSec = Math.min(20, Math.max(3, rawInterval));
+  const rawSlides = meta["slides"];
+  if (!Array.isArray(rawSlides)) {
+    return { mode, intervalSec, slides: [] };
+  }
+
+  const slides: HotBannerSlideConfig[] = [];
+  for (const entry of rawSlides) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const obj = entry as Record<string, unknown>;
+    const id = String(obj["id"] ?? "").trim();
+    const title = String(obj["title"] ?? "").trim();
+    if (!id || !title) continue;
+
+    const imageRef = getMediaRef(obj, "image");
+    const rawUrl = typeof obj["image_url"] === "string" ? obj["image_url"].trim() : "";
+    const safeUrl = rawUrl ? safeExternalUrl(rawUrl) ?? "" : "";
+    const resolvedImage = mediaUrl(imageRef) ?? (safeUrl || null);
+
+    slides.push({
+      id,
+      tag: String(obj["tag"] ?? "Featured").trim() || "Featured",
+      title,
+      subtitle: String(obj["subtitle"] ?? "").trim(),
+      imageRef,
+      imageUrl: safeUrl,
+      resolvedImage,
+      to: sanitizeBannerTarget(obj["to"]),
+      ctaLabel: String(obj["ctaLabel"] ?? "Explore").trim() || "Explore",
+      enabled: obj["enabled"] !== false,
+    });
+  }
+
+  return { mode, intervalSec, slides };
+}
+
+/* ============================================================
+   BEAT LICENSE TEMPLATES (4 Tiers — site_configuration slug: beat-license-templates)
+   ============================================================ */
+export function readLicenseTemplates(
+  record: ContentRecord | null,
+): [BeatLicenseTier, BeatLicenseTier, BeatLicenseTier, BeatLicenseTier] {
+  const defaults = DEFAULT_LICENSE_TIERS;
+  const byId = new Map<LicenseTierId, BeatLicenseTier>();
+  for (const def of defaults) {
+    byId.set(def.id, { ...def, rights: [...def.rights] });
+  }
+
+  if (record) {
+    const meta = (record.metadata ?? {}) as Record<string, unknown>;
+    const raw = meta["tiers"];
+    if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const obj = entry as Record<string, unknown>;
+        const rawId = String(obj["id"] ?? "").trim();
+        if (
+          rawId !== "basic" &&
+          rawId !== "premium" &&
+          rawId !== "unlimited" &&
+          rawId !== "exclusive"
+        ) {
+          continue;
+        }
+        const fallback = byId.get(rawId)!;
+        const priceRaw = asNumber(obj["priceUsd"], fallback.priceUsd);
+        const name = String(obj["name"] ?? fallback.name).trim() || fallback.name;
+        const formats = String(obj["formats"] ?? fallback.formats).trim() || fallback.formats;
+        const distributionLimit =
+          String(obj["distributionLimit"] ?? fallback.distributionLimit).trim() ||
+          fallback.distributionLimit;
+        const rights = asStringArray(obj["rights"], fallback.rights);
+        const durationRaw = obj["durationMonths"];
+        const durationMonths =
+          durationRaw === null
+            ? null
+            : durationRaw === undefined
+              ? fallback.durationMonths
+              : Number.isFinite(Number(durationRaw)) && Number(durationRaw) > 0
+                ? Math.round(Number(durationRaw))
+                : null;
+
+        byId.set(rawId, {
+          id: rawId,
+          name,
+          category: rawId === "exclusive" ? "exclusive" : "non_exclusive",
+          priceUsd: Math.max(1, Math.round(priceRaw * 100) / 100),
+          durationMonths,
+          durationLabel: formatDurationLabel(durationMonths),
+          formats,
+          distributionLimit,
+          rights,
+          commercialMonetization:
+            typeof obj["commercialMonetization"] === "boolean"
+              ? obj["commercialMonetization"]
+              : fallback.commercialMonetization,
+          distributionAllowed:
+            typeof obj["distributionAllowed"] === "boolean"
+              ? obj["distributionAllowed"]
+              : fallback.distributionAllowed,
+          includesMp3:
+            typeof obj["includesMp3"] === "boolean" ? obj["includesMp3"] : fallback.includesMp3,
+          includesWav:
+            typeof obj["includesWav"] === "boolean" ? obj["includesWav"] : fallback.includesWav,
+          includesLyrics:
+            typeof obj["includesLyrics"] === "boolean"
+              ? obj["includesLyrics"]
+              : fallback.includesLyrics,
+          includesStems:
+            typeof obj["includesStems"] === "boolean"
+              ? obj["includesStems"]
+              : fallback.includesStems,
+          ...(typeof obj["recommended"] === "boolean"
+            ? { recommended: obj["recommended"] }
+            : fallback.recommended
+              ? { recommended: true }
+              : {}),
+        });
+      }
+    }
+  }
+
+  return [
+    byId.get("basic")!,
+    byId.get("premium")!,
+    byId.get("unlimited")!,
+    byId.get("exclusive")!,
+  ];
+}
+
+/* ============================================================
+   ISSUED LICENCE REGISTER (Private) & PUBLIC VERIFY INDEX (Safe Projection)
+   ============================================================ */
+export interface LicenceAuditEntry {
+  at: string;
+  action: string;
+  reason: string;
+  actor: string;
+}
+
+export interface IssuedLicenceRecord {
+  internalRecordNumber: string;
+  licenceId: string;
+  beatId: string;
+  beatRecordId: string;
+  beatTitle: string;
+  producer: string;
+  platform: string;
+  tierId: LicenseTierId;
+  tierName: string;
+  category: LicenseCategory;
+  formats: string;
+  distributionLimit: string;
+  commercialMonetization: boolean;
+  distributionAllowed: boolean;
+  orderReference: string;
+  buyerName: string;
+  buyerEmail: string;
+  priceUsd: number;
+  currencyCode: string;
+  displayTotal: string;
+  paymentReference: string;
+  issuedAt: string;
+  activatedAt: string;
+  expiresAt: string | null;
+  durationLabel: string;
+  status: EffectiveLicenceStatus;
+  statusReason: string;
+  agreementVersion: string;
+  priorNonExclusiveCount: number;
+  auditLog: LicenceAuditEntry[];
+}
+
+/**
+ * Strictly stripped public verification entry.
+ * NEVER includes buyerEmail, priceUsd, displayTotal, paymentReference, or internalRecordNumber.
+ */
+export interface PublicVerificationEntry {
+  licenceId: string;
+  beatId: string;
+  beatTitle: string;
+  producer: string;
+  platform: string;
+  maskedBuyerName: string;
+  tierId: LicenseTierId;
+  tierName: string;
+  category: LicenseCategory;
+  formats: string;
+  distributionLimit: string;
+  commercialMonetization: boolean;
+  distributionAllowed: boolean;
+  issuedAt: string;
+  activatedAt: string;
+  expiresAt: string | null;
+  durationLabel: string;
+  status: EffectiveLicenceStatus;
+  statusNote: string;
+  agreementVersion: string;
+  priorNonExclusiveCount: number;
+}
+
+export function toPublicVerificationEntry(record: IssuedLicenceRecord): PublicVerificationEntry {
+  return {
+    licenceId: record.licenceId,
+    beatId: record.beatId,
+    beatTitle: record.beatTitle,
+    producer: record.producer || PRODUCER_IDENTITY,
+    platform: record.platform || PLATFORM_IDENTITY,
+    maskedBuyerName: maskBuyerName(record.buyerName),
+    tierId: record.tierId,
+    tierName: record.tierName,
+    category: record.category,
+    formats: record.formats,
+    distributionLimit: record.distributionLimit,
+    commercialMonetization: record.commercialMonetization,
+    distributionAllowed: record.distributionAllowed,
+    issuedAt: record.issuedAt,
+    activatedAt: record.activatedAt,
+    expiresAt: record.expiresAt,
+    durationLabel: record.durationLabel,
+    status: record.status,
+    statusNote:
+      record.status === "valid"
+        ? "Official active TJC OS licence"
+        : record.status === "revoked"
+          ? "Terminated under agreement"
+          : record.status === "suspended"
+            ? "Temporarily suspended"
+            : record.status === "refunded"
+              ? "Payment refunded — licence inactive"
+              : record.statusReason || "",
+    agreementVersion: record.agreementVersion || CURRENT_AGREEMENT_VERSION,
+    priorNonExclusiveCount: record.priorNonExclusiveCount,
+  };
+}
+
+export function readLicenceRegister(record: ContentRecord | null): IssuedLicenceRecord[] {
+  if (!record) return [];
+  const meta = (record.metadata ?? {}) as Record<string, unknown>;
+  const raw = meta["licences"];
+  if (!Array.isArray(raw)) return [];
+  const out: IssuedLicenceRecord[] = [];
+
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const obj = entry as Record<string, unknown>;
+    const licenceId = String(obj["licenceId"] ?? "").trim();
+    if (!licenceId) continue;
+    const rawTier = String(obj["tierId"] ?? "basic");
+    const tierId: LicenseTierId =
+      rawTier === "premium" || rawTier === "unlimited" || rawTier === "exclusive"
+        ? rawTier
+        : "basic";
+    const rawStatus = String(obj["status"] ?? "valid");
+    const status: EffectiveLicenceStatus =
+      rawStatus === "expiring_soon" ||
+      rawStatus === "expired" ||
+      rawStatus === "suspended" ||
+      rawStatus === "revoked" ||
+      rawStatus === "refunded"
+        ? rawStatus
+        : "valid";
+
+    const auditRaw = Array.isArray(obj["auditLog"]) ? obj["auditLog"] : [];
+    const auditLog: LicenceAuditEntry[] = auditRaw
+      .filter((a): a is Record<string, unknown> => typeof a === "object" && a !== null)
+      .map((a) => ({
+        at: String(a["at"] ?? ""),
+        action: String(a["action"] ?? ""),
+        reason: String(a["reason"] ?? ""),
+        actor: String(a["actor"] ?? PLATFORM_IDENTITY),
+      }));
+
+    out.push({
+      internalRecordNumber: String(obj["internalRecordNumber"] ?? "000001"),
+      licenceId,
+      beatId: String(obj["beatId"] ?? "TJC-BEAT-000001"),
+      beatRecordId: String(obj["beatRecordId"] ?? ""),
+      beatTitle: String(obj["beatTitle"] ?? "Untitled Beat"),
+      producer: String(obj["producer"] ?? PRODUCER_IDENTITY),
+      platform: String(obj["platform"] ?? PLATFORM_IDENTITY),
+      tierId,
+      tierName: String(obj["tierName"] ?? tierId),
+      category: obj["category"] === "exclusive" ? "exclusive" : "non_exclusive",
+      formats: String(obj["formats"] ?? ""),
+      distributionLimit: String(obj["distributionLimit"] ?? ""),
+      commercialMonetization: obj["commercialMonetization"] !== false,
+      distributionAllowed: obj["distributionAllowed"] !== false,
+      orderReference: String(obj["orderReference"] ?? ""),
+      buyerName: String(obj["buyerName"] ?? ""),
+      buyerEmail: String(obj["buyerEmail"] ?? ""),
+      priceUsd: asNumber(obj["priceUsd"], 0),
+      currencyCode: String(obj["currencyCode"] ?? "USD"),
+      displayTotal: String(obj["displayTotal"] ?? "$0.00"),
+      paymentReference: String(obj["paymentReference"] ?? ""),
+      issuedAt: String(obj["issuedAt"] ?? new Date().toISOString()),
+      activatedAt: String(obj["activatedAt"] ?? new Date().toISOString()),
+      expiresAt: typeof obj["expiresAt"] === "string" && obj["expiresAt"] ? obj["expiresAt"] : null,
+      durationLabel: String(obj["durationLabel"] ?? "Perpetual"),
+      status,
+      statusReason: String(obj["statusReason"] ?? ""),
+      agreementVersion: String(obj["agreementVersion"] ?? CURRENT_AGREEMENT_VERSION),
+      priorNonExclusiveCount: Math.max(0, Math.round(asNumber(obj["priorNonExclusiveCount"], 0))),
+      auditLog,
+    });
+  }
+
+  return out;
+}
+
+export function readVerificationIndex(record: ContentRecord | null): PublicVerificationEntry[] {
+  if (!record) return [];
+  const meta = (record.metadata ?? {}) as Record<string, unknown>;
+  const raw = meta["entries"];
+  if (!Array.isArray(raw)) return [];
+  const out: PublicVerificationEntry[] = [];
+
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const obj = entry as Record<string, unknown>;
+    const licenceId = String(obj["licenceId"] ?? "").trim();
+    if (!licenceId) continue;
+    const rawTier = String(obj["tierId"] ?? "basic");
+    const tierId: LicenseTierId =
+      rawTier === "premium" || rawTier === "unlimited" || rawTier === "exclusive"
+        ? rawTier
+        : "basic";
+    const rawStatus = String(obj["status"] ?? "valid");
+    const status: EffectiveLicenceStatus =
+      rawStatus === "expiring_soon" ||
+      rawStatus === "expired" ||
+      rawStatus === "suspended" ||
+      rawStatus === "revoked" ||
+      rawStatus === "refunded"
+        ? rawStatus
+        : "valid";
+
+    out.push({
+      licenceId,
+      beatId: String(obj["beatId"] ?? "TJC-BEAT-000001"),
+      beatTitle: String(obj["beatTitle"] ?? "Untitled Beat"),
+      producer: String(obj["producer"] ?? PRODUCER_IDENTITY),
+      platform: String(obj["platform"] ?? PLATFORM_IDENTITY),
+      maskedBuyerName: String(obj["maskedBuyerName"] ?? "Verified Customer"),
+      tierId,
+      tierName: String(obj["tierName"] ?? tierId),
+      category: obj["category"] === "exclusive" ? "exclusive" : "non_exclusive",
+      formats: String(obj["formats"] ?? ""),
+      distributionLimit: String(obj["distributionLimit"] ?? ""),
+      commercialMonetization: obj["commercialMonetization"] !== false,
+      distributionAllowed: obj["distributionAllowed"] !== false,
+      issuedAt: String(obj["issuedAt"] ?? ""),
+      activatedAt: String(obj["activatedAt"] ?? ""),
+      expiresAt: typeof obj["expiresAt"] === "string" && obj["expiresAt"] ? obj["expiresAt"] : null,
+      durationLabel: String(obj["durationLabel"] ?? "Perpetual"),
+      status,
+      statusNote: String(obj["statusNote"] ?? ""),
+      agreementVersion: String(obj["agreementVersion"] ?? CURRENT_AGREEMENT_VERSION),
+      priorNonExclusiveCount: Math.max(0, Math.round(asNumber(obj["priorNonExclusiveCount"], 0))),
+    });
+  }
+
+  return out;
+}
+
+/* ============================================================
+   STOREFRONT ORDERS & MEMBERSHIP REQUESTS VIA EXISTING contacts TABLE
+   ============================================================ */
+export interface StoredOrderItemSummary {
+  kind: "song" | "beat";
+  title: string;
+  subtitle: string;
+  licenseName?: string;
+  priceUsd: number;
+}
+
+export interface StorefrontOrderPayload {
+  kind: "order";
+  referenceId: string;
+  buyerName: string;
+  buyerEmail: string;
+  paymentMethod: string;
+  currencyCode: string;
+  totalUsd: number;
+  displayTotal: string;
+  paymentStatus: "pending";
+  createdAt: string;
+  items: StoredOrderItemSummary[];
+}
+
+export interface StorefrontMembershipPayload {
+  kind: "membership";
+  referenceId: string;
+  buyerName: string;
+  buyerEmail: string;
+  tierId: string;
+  tierName: string;
+  billing: "monthly" | "annual";
+  paymentMethod: string;
+  currencyCode: string;
+  priceUsd: number;
+  displayTotal: string;
+  paymentStatus: "pending";
+  createdAt: string;
+}
+
+export type StorefrontRequestPayload = StorefrontOrderPayload | StorefrontMembershipPayload;
+
+const STOREFRONT_JSON_MARKER = "---TJC_STOREFRONT_JSON---";
+
+export function isStorefrontContactSubject(subject: string | null | undefined): boolean {
+  if (!subject) return false;
+  return (
+    subject.startsWith(ORDER_SUBJECT_PREFIX) ||
+    subject.startsWith(MEMBERSHIP_SUBJECT_PREFIX)
+  );
+}
+
+export function buildOrderContactInput(payload: StorefrontOrderPayload): {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+} {
+  const lines = [
+    `Order Reference: ${payload.referenceId}`,
+    `Status: Payment Pending`,
+    `Payment Method: ${payload.paymentMethod}`,
+    `Total: ${payload.displayTotal} (Base USD: $${payload.totalUsd.toFixed(2)})`,
+    `Items (${payload.items.length}):`,
+    ...payload.items.map(
+      (item) =>
+        `- ${item.title} (${item.kind === "beat" ? item.licenseName || "License" : "HQ Download"}) — $${item.priceUsd.toFixed(2)} USD`,
+    ),
+    "",
+    STOREFRONT_JSON_MARKER,
+    JSON.stringify(payload),
+  ];
+
+  const subject = `${ORDER_SUBJECT_PREFIX}${payload.referenceId}] ${payload.items.length} item${payload.items.length === 1 ? "" : "s"} (${payload.displayTotal})`;
+
+  return {
+    name: payload.buyerName.slice(0, 100),
+    email: payload.buyerEmail.slice(0, 255),
+    subject: subject.slice(0, 150),
+    message: lines.join("\n").slice(0, 2000),
+  };
+}
+
+export function buildMembershipContactInput(payload: StorefrontMembershipPayload): {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+} {
+  const lines = [
+    `Membership Request: ${payload.referenceId}`,
+    `Status: Payment Pending`,
+    `Tier: ${payload.tierName} (${payload.billing})`,
+    `Payment Method: ${payload.paymentMethod}`,
+    `Quoted Fee: ${payload.displayTotal} (Base USD: $${payload.priceUsd.toFixed(2)})`,
+    "",
+    STOREFRONT_JSON_MARKER,
+    JSON.stringify(payload),
+  ];
+
+  const subject = `${MEMBERSHIP_SUBJECT_PREFIX}${payload.referenceId}] ${payload.tierName} (${payload.billing})`;
+
+  return {
+    name: payload.buyerName.slice(0, 100),
+    email: payload.buyerEmail.slice(0, 255),
+    subject: subject.slice(0, 150),
+    message: lines.join("\n").slice(0, 2000),
+  };
+}
+
+export function parseStorefrontContactMessage(
+  subject: string | null | undefined,
+  message: string | null | undefined,
+  fallback: { name: string; email: string; createdAt: string | null },
+): StorefrontRequestPayload | null {
+  if (!isStorefrontContactSubject(subject)) return null;
+  const rawMessage = message ?? "";
+  const markerIndex = rawMessage.indexOf(STOREFRONT_JSON_MARKER);
+  if (markerIndex !== -1) {
+    const jsonPart = rawMessage.slice(markerIndex + STOREFRONT_JSON_MARKER.length).trim();
+    try {
+      const parsed = JSON.parse(jsonPart) as Record<string, unknown>;
+      if (parsed["kind"] === "order") {
+        const rawItems = Array.isArray(parsed["items"]) ? parsed["items"] : [];
+        const items: StoredOrderItemSummary[] = rawItems
+          .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+          .map((entry) => ({
+            kind: entry["kind"] === "beat" ? "beat" : "song",
+            title: String(entry["title"] ?? "Item"),
+            subtitle: String(entry["subtitle"] ?? ""),
+            ...(typeof entry["licenseName"] === "string" ? { licenseName: entry["licenseName"] } : {}),
+            priceUsd: asNumber(entry["priceUsd"], 0),
+          }));
+
+        return {
+          kind: "order",
+          referenceId: String(parsed["referenceId"] ?? "TJC-ORD"),
+          buyerName: String(parsed["buyerName"] ?? fallback.name),
+          buyerEmail: String(parsed["buyerEmail"] ?? fallback.email),
+          paymentMethod: String(parsed["paymentMethod"] ?? "Unspecified"),
+          currencyCode: String(parsed["currencyCode"] ?? "USD"),
+          totalUsd: asNumber(parsed["totalUsd"], 0),
+          displayTotal: String(parsed["displayTotal"] ?? "$0.00"),
+          paymentStatus: "pending",
+          createdAt: String(parsed["createdAt"] ?? fallback.createdAt ?? new Date().toISOString()),
+          items,
+        };
+      }
+      if (parsed["kind"] === "membership") {
+        return {
+          kind: "membership",
+          referenceId: String(parsed["referenceId"] ?? "TJC-MEM"),
+          buyerName: String(parsed["buyerName"] ?? fallback.name),
+          buyerEmail: String(parsed["buyerEmail"] ?? fallback.email),
+          tierId: String(parsed["tierId"] ?? ""),
+          tierName: String(parsed["tierName"] ?? "Tier"),
+          billing: parsed["billing"] === "annual" ? "annual" : "monthly",
+          paymentMethod: String(parsed["paymentMethod"] ?? "Unspecified"),
+          currencyCode: String(parsed["currencyCode"] ?? "USD"),
+          priceUsd: asNumber(parsed["priceUsd"], 0),
+          displayTotal: String(parsed["displayTotal"] ?? "$0.00"),
+          paymentStatus: "pending",
+          createdAt: String(parsed["createdAt"] ?? fallback.createdAt ?? new Date().toISOString()),
+        };
+      }
+    } catch {
+      // Fall through to plain fallback parsing below.
+    }
+  }
+
+  const safeSubject = subject ?? "";
+  if (safeSubject.startsWith(ORDER_SUBJECT_PREFIX)) {
+    const endBracket = safeSubject.indexOf("]");
+    const refId =
+      endBracket > ORDER_SUBJECT_PREFIX.length
+        ? safeSubject.slice(ORDER_SUBJECT_PREFIX.length, endBracket).trim()
+        : "TJC-ORD";
+    return {
+      kind: "order",
+      referenceId: refId,
+      buyerName: fallback.name,
+      buyerEmail: fallback.email,
+      paymentMethod: "Pending",
+      currencyCode: "USD",
+      totalUsd: 0,
+      displayTotal: "Pending",
+      paymentStatus: "pending",
+      createdAt: fallback.createdAt ?? new Date().toISOString(),
+      items: [],
+    };
+  }
+
+  const endBracket = safeSubject.indexOf("]");
+  const refId =
+    endBracket > MEMBERSHIP_SUBJECT_PREFIX.length
+      ? safeSubject.slice(MEMBERSHIP_SUBJECT_PREFIX.length, endBracket).trim()
+      : "TJC-MEM";
+  return {
+    kind: "membership",
+    referenceId: refId,
+    buyerName: fallback.name,
+    buyerEmail: fallback.email,
+    tierId: "",
+    tierName: safeSubject.slice(endBracket + 1).trim() || "Membership",
+    billing: "monthly",
+    paymentMethod: "Pending",
+    currencyCode: "USD",
+    priceUsd: 0,
+    displayTotal: "Pending",
+    paymentStatus: "pending",
+    createdAt: fallback.createdAt ?? new Date().toISOString(),
   };
 }

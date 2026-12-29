@@ -69,6 +69,12 @@ export function SiteFooter() {
               </Link>
             ))}
             <Link
+              to="/verify"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Verify Licence
+            </Link>
+            <Link
               to="/tjc-os"
               className="text-sm text-muted-foreground transition-colors hover:text-foreground"
             >
