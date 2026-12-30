@@ -10,8 +10,12 @@ on:
         options:
           - prepare-pr
           - confirm-merged
+      pr_number:
+        description: "Production pull request number (confirm-merged only)"
+        required: false
+        type: string
       source_sha:
-        description: "Required only when confirming a merged PR: exact source commit SHA from the PR"
+        description: "Exact source commit SHA (confirm-merged only)"
         required: false
         type: string
 
@@ -25,7 +29,6 @@ concurrency:
 
 jobs:
   transfer:
-    name: Transfer development changes safely
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
 
@@ -36,7 +39,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Read transfer baseline
+      - name: Read and validate baseline
         id: baseline
         shell: bash
         run: |
@@ -64,20 +67,18 @@ jobs:
         shell: bash
         run: |
           BRANCH="sync/development-${GITHUB_RUN_ID}"
-
           git -C production config user.name "github-actions[bot]"
           git -C production config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C production switch -c "$BRANCH" origin/main
-
           echo "TRANSFER_BRANCH=$BRANCH" >> "$GITHUB_ENV"
 
-      - name: Copy only eligible changed files
+      - name: Transfer eligible changed files
         id: apply
         if: inputs.operation == 'prepare-pr'
-        shell: bash
         env:
           BASELINE_SHA: ${{ steps.baseline.outputs.baseline_sha }}
           SOURCE_SHA: ${{ steps.baseline.outputs.source_sha }}
+        shell: bash
         run: |
           python <<'PY'
           import os
@@ -91,11 +92,11 @@ jobs:
           baseline = os.environ["BASELINE_SHA"]
           head = os.environ["SOURCE_SHA"]
 
-          raw = subprocess.check_output(
-              ["git", "diff", "--name-only", "-z", "--no-renames",
-               f"{baseline}..{head}"],
-              cwd=source
-          )
+          raw = subprocess.check_output([
+              "git", "diff", "--name-only", "-z",
+              "--no-renames", f"{baseline}..{head}"
+          ], cwd=source)
+
           changed = [p for p in raw.decode().split("\0") if p]
 
           ignored_prefixes = (
@@ -103,26 +104,23 @@ jobs:
               ".wrangler/", ".output/", "dist/", "coverage/"
           )
 
-          ignored_names = {
-              ".env", ".dev.vars", "bun.lockb"
-          }
+          ignored_names = {".env", ".dev.vars", "bun.lockb"}
 
           protected_names = {
-              "package.json",
-              "bun.lock",
-              "package-lock.json",
-              "pnpm-lock.yaml",
-              "yarn.lock"
+              "package.json", "bun.lock", "package-lock.json",
+              "pnpm-lock.yaml", "yarn.lock", "bunfig.toml",
+              "vite.config.ts", "tsconfig.json"
           }
 
           protected = []
           transferred = []
+          root = target.resolve()
 
           for name in changed:
               path = Path(name)
 
               if path.is_absolute() or ".." in path.parts:
-                  raise SystemExit(f"Unsafe path detected: {name}")
+                  raise SystemExit(f"Unsafe path: {name}")
 
               if name.startswith(ignored_prefixes):
                   continue
@@ -132,8 +130,8 @@ jobs:
 
               if (
                   path.name in protected_names
-                  or path.name == "vite.config.ts"
                   or path.name.startswith("vite.config.")
+                  or path.name.startswith("tsconfig.")
                   or path.name.startswith("wrangler.")
                   or path.name.startswith("nitro.config.")
                   or name.startswith("supabase/")
@@ -146,33 +144,37 @@ jobs:
               dst = target / path
 
               if src.is_symlink():
-                  dst.parent.mkdir(parents=True, exist_ok=True)
-                  if dst.exists() or dst.is_symlink():
-                      dst.unlink()
-                  dst.symlink_to(os.readlink(src))
-              elif src.is_file():
-                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  raise SystemExit(f"Symlink requires manual review: {name}")
+
+              dst.parent.mkdir(parents=True, exist_ok=True)
+
+              if not dst.parent.resolve().is_relative_to(root):
+                  raise SystemExit(f"Unsafe production destination: {name}")
+
+              if dst.is_symlink():
+                  dst.unlink()
+
+              if src.is_file():
                   shutil.copy2(src, dst)
               else:
-                  if dst.is_file() or dst.is_symlink():
+                  if dst.is_file():
                       dst.unlink()
 
               transferred.append(name)
 
           if protected:
-              print("STOPPED: These changed files require manual review:")
+              print("STOPPED: protected files need manual review:")
               for name in protected:
                   print(f" - {name}")
               sys.exit(1)
 
-          print(f"Eligible changed paths processed: {len(transferred)}")
+          print(f"Eligible paths processed: {len(transferred)}")
           PY
 
           git -C production add -A
 
           if git -C production diff --cached --quiet; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
-            echo "No production changes to transfer."
           else
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           fi
@@ -200,22 +202,18 @@ jobs:
           cat > /tmp/pr-body.md <<EOF
           ## TJC OS development transfer
 
-          This pull request contains eligible application changes from Website B.
+          This PR contains eligible application changes from Website B.
 
           - Source repository: josephchivandire9-spec/TJC-OF-Gemini-AI-studio
           - Production repository: josephchivandire9-spec/tjc-thulani-joseph
           - Source commit: ${SOURCE_SHA}
-          - Previous transfer baseline: ${BASELINE_SHA}
+          - Previous baseline: ${BASELINE_SHA}
+
+          <!-- TJC-OS-TRANSFER source_sha=${SOURCE_SHA} baseline_sha=${BASELINE_SHA} -->
 
           Production-specific configuration and dependency manifests were protected.
 
-          ### After merging
-          Return to Website B and manually run this workflow with:
-
-          - Operation: confirm-merged
-          - Source SHA: ${SOURCE_SHA}
-
-          This advances the baseline only after the production PR has been merged.
+          After merging, run confirm-merged in Website B with this PR number and source SHA.
           EOF
 
           gh pr create \
@@ -225,20 +223,80 @@ jobs:
             --title "TJC OS: transfer development changes to production" \
             --body-file /tmp/pr-body.md
 
-      - name: Confirm merged transfer and advance baseline
+      - name: Verify actual production PR merge
         if: inputs.operation == 'confirm-merged'
         env:
+          GH_TOKEN: ${{ secrets.PRODUCTION_SYNC_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          BASELINE_SHA: ${{ steps.baseline.outputs.baseline_sha }}
         shell: bash
         run: |
-          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Enter the exact 40-character source commit SHA from the merged PR."
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "A valid production PR number is required."
             exit 1
           fi
 
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "A valid 40-character source SHA is required."
+            exit 1
+          fi
+
+          gh api "repos/josephchivandire9-spec/tjc-thulani-joseph/pulls/$PR_NUMBER" > /tmp/pr.json
+
+          python <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          pr = json.load(open("/tmp/pr.json"))
+          source = os.environ["SOURCE_SHA"]
+          baseline = os.environ["BASELINE_SHA"]
+
+          body = pr.get("body") or ""
+          marker = re.search(
+              r"<!-- TJC-OS-TRANSFER source_sha=([0-9a-f]{40}) baseline_sha=([0-9a-f]{40}) -->",
+              body
+          )
+
+          checks = {
+              "PR is merged": pr.get("merged") is True and pr.get("merged_at") is not None,
+              "PR is based on production main": pr.get("base", {}).get("ref") == "main",
+              "PR belongs to production repository": (
+                  (pr.get("head", {}).get("repo") or {}).get("full_name")
+                  == "josephchivandire9-spec/tjc-thulani-joseph"
+              ),
+              "Transfer marker exists": marker is not None,
+              "Source SHA matches": marker is not None and marker.group(1) == source,
+              "Previous baseline matches": marker is not None and marker.group(2) == baseline,
+          }
+
+          for label, passed in checks.items():
+              print(f"{'PASS' if passed else 'FAIL'}: {label}")
+
+          if not all(checks.values()):
+              sys.exit("Production merge verification failed. Baseline unchanged.")
+          PY
+
+      - name: Advance baseline after verified merge
+        if: inputs.operation == 'confirm-merged'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BASELINE_SHA: ${{ steps.baseline.outputs.baseline_sha }}
+        shell: bash
+        run: |
           git fetch origin main
-          git cat-file -e "${SOURCE_SHA}^{commit}"
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+
+          CURRENT_BASELINE=$(python -c "import json; print(json.load(open('.sync/production-baseline.json'))['last_merged_source_sha'])")
+
+          if [ "$CURRENT_BASELINE" != "$BASELINE_SHA" ]; then
+            echo "Baseline changed during this transfer. Stopping."
+            exit 1
+          fi
+
+          git pull --rebase origin main
 
           python <<'PY'
           import json
@@ -253,7 +311,6 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase origin main
           git add .sync/production-baseline.json
-          git commit -m "chore: advance production transfer baseline"
+          git commit -m "chore: advance verified production transfer baseline"
           git push origin HEAD:main
