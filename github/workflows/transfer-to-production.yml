@@ -1,0 +1,259 @@
+name: TJC OS Development to Production Transfer
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Choose the transfer operation"
+        required: true
+        type: choice
+        options:
+          - prepare-pr
+          - confirm-merged
+      source_sha:
+        description: "Required only when confirming a merged PR: exact source commit SHA from the PR"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: tjc-os-production-transfer
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    name: Transfer development changes safely
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Check out development repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Read transfer baseline
+        id: baseline
+        shell: bash
+        run: |
+          BASELINE_SHA=$(python -c "import json; print(json.load(open('.sync/production-baseline.json'))['last_merged_source_sha'])")
+          HEAD_SHA=$(git rev-parse HEAD)
+
+          git cat-file -e "${BASELINE_SHA}^{commit}"
+          git merge-base --is-ancestor "$BASELINE_SHA" "$HEAD_SHA"
+
+          echo "baseline_sha=$BASELINE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Check out production repository
+        if: inputs.operation == 'prepare-pr'
+        uses: actions/checkout@v4
+        with:
+          repository: josephchivandire9-spec/tjc-thulani-joseph
+          ref: main
+          path: production
+          token: ${{ secrets.PRODUCTION_SYNC_TOKEN }}
+          fetch-depth: 0
+
+      - name: Create production transfer branch
+        if: inputs.operation == 'prepare-pr'
+        shell: bash
+        run: |
+          BRANCH="sync/development-${GITHUB_RUN_ID}"
+
+          git -C production config user.name "github-actions[bot]"
+          git -C production config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C production switch -c "$BRANCH" origin/main
+
+          echo "TRANSFER_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+
+      - name: Copy only eligible changed files
+        id: apply
+        if: inputs.operation == 'prepare-pr'
+        shell: bash
+        env:
+          BASELINE_SHA: ${{ steps.baseline.outputs.baseline_sha }}
+          SOURCE_SHA: ${{ steps.baseline.outputs.source_sha }}
+        run: |
+          python <<'PY'
+          import os
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          source = Path(os.environ["GITHUB_WORKSPACE"])
+          target = source / "production"
+          baseline = os.environ["BASELINE_SHA"]
+          head = os.environ["SOURCE_SHA"]
+
+          raw = subprocess.check_output(
+              ["git", "diff", "--name-only", "-z", "--no-renames",
+               f"{baseline}..{head}"],
+              cwd=source
+          )
+          changed = [p for p in raw.decode().split("\0") if p]
+
+          ignored_prefixes = (
+              ".github/", ".sync/", ".git/", "node_modules/",
+              ".wrangler/", ".output/", "dist/", "coverage/"
+          )
+
+          ignored_names = {
+              ".env", ".dev.vars", "bun.lockb"
+          }
+
+          protected_names = {
+              "package.json",
+              "bun.lock",
+              "package-lock.json",
+              "pnpm-lock.yaml",
+              "yarn.lock"
+          }
+
+          protected = []
+          transferred = []
+
+          for name in changed:
+              path = Path(name)
+
+              if path.is_absolute() or ".." in path.parts:
+                  raise SystemExit(f"Unsafe path detected: {name}")
+
+              if name.startswith(ignored_prefixes):
+                  continue
+
+              if path.name in ignored_names or path.name.startswith(".env."):
+                  continue
+
+              if (
+                  path.name in protected_names
+                  or path.name == "vite.config.ts"
+                  or path.name.startswith("vite.config.")
+                  or path.name.startswith("wrangler.")
+                  or path.name.startswith("nitro.config.")
+                  or name.startswith("supabase/")
+                  or name.startswith("cloudflare/")
+              ):
+                  protected.append(name)
+                  continue
+
+              src = source / path
+              dst = target / path
+
+              if src.is_symlink():
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  if dst.exists() or dst.is_symlink():
+                      dst.unlink()
+                  dst.symlink_to(os.readlink(src))
+              elif src.is_file():
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(src, dst)
+              else:
+                  if dst.is_file() or dst.is_symlink():
+                      dst.unlink()
+
+              transferred.append(name)
+
+          if protected:
+              print("STOPPED: These changed files require manual review:")
+              for name in protected:
+                  print(f" - {name}")
+              sys.exit(1)
+
+          print(f"Eligible changed paths processed: {len(transferred)}")
+          PY
+
+          git -C production add -A
+
+          if git -C production diff --cached --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No production changes to transfer."
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit production changes
+        if: inputs.operation == 'prepare-pr' && steps.apply.outputs.has_changes == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.baseline.outputs.source_sha }}
+        run: |
+          git -C production commit \
+            -m "chore: sync development ${SOURCE_SHA} to production"
+
+      - name: Push transfer branch
+        if: inputs.operation == 'prepare-pr' && steps.apply.outputs.has_changes == 'true'
+        run: |
+          git -C production push origin "$TRANSFER_BRANCH"
+
+      - name: Open production pull request
+        if: inputs.operation == 'prepare-pr' && steps.apply.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRODUCTION_SYNC_TOKEN }}
+          SOURCE_SHA: ${{ steps.baseline.outputs.source_sha }}
+          BASELINE_SHA: ${{ steps.baseline.outputs.baseline_sha }}
+        run: |
+          cat > /tmp/pr-body.md <<EOF
+          ## TJC OS development transfer
+
+          This pull request contains eligible application changes from Website B.
+
+          - Source repository: josephchivandire9-spec/TJC-OF-Gemini-AI-studio
+          - Production repository: josephchivandire9-spec/tjc-thulani-joseph
+          - Source commit: ${SOURCE_SHA}
+          - Previous transfer baseline: ${BASELINE_SHA}
+
+          Production-specific configuration and dependency manifests were protected.
+
+          ### After merging
+          Return to Website B and manually run this workflow with:
+
+          - Operation: confirm-merged
+          - Source SHA: ${SOURCE_SHA}
+
+          This advances the baseline only after the production PR has been merged.
+          EOF
+
+          gh pr create \
+            --repo josephchivandire9-spec/tjc-thulani-joseph \
+            --base main \
+            --head "$TRANSFER_BRANCH" \
+            --title "TJC OS: transfer development changes to production" \
+            --body-file /tmp/pr-body.md
+
+      - name: Confirm merged transfer and advance baseline
+        if: inputs.operation == 'confirm-merged'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Enter the exact 40-character source commit SHA from the merged PR."
+            exit 1
+          fi
+
+          git fetch origin main
+          git cat-file -e "${SOURCE_SHA}^{commit}"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+
+          python <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(".sync/production-baseline.json")
+          data = json.loads(path.read_text())
+          data["last_merged_source_sha"] = os.environ["SOURCE_SHA"]
+          path.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main
+          git add .sync/production-baseline.json
+          git commit -m "chore: advance production transfer baseline"
+          git push origin HEAD:main
